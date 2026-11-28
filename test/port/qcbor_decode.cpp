@@ -794,8 +794,8 @@ TEST_CASE("qcbor DecodeFailureTests: a text string of SIZE_MAX bytes with no byt
 // and the owner decided that cbor::decode keeps a tag over such a content as a tag (decode.hpp: "decode checks the
 // content of no other tag"; a tag 2 over another content is an unsigned_bignum item over it). A converter checks:
 // structs<sys_seconds> names inadmissible_type_for_tag_content for tag 1 over a byte string or a tag (RFC 8949
-// 3.4.2 admits an integer or a float). std::uint64_t takes no bignum (structs.hpp: "an integer of 8 to 64 bits |
-// an integer"), so tag 2 is another item for it: incorrect_type.
+// 3.4.2 admits an integer or a float). std::uint64_t reads a bignum as item::get reads it, so tag 2 over an integer
+// gives the error of item::get: inadmissible_type_for_tag_content (RFC 8949 3.4.3 admits a byte string).
 TEST_CASE("qcbor DecodeFailureTests: a tag with an inadmissible content type")
 {
     auto const type_of = [](std::string const &in) {
@@ -807,7 +807,13 @@ TEST_CASE("qcbor DecodeFailureTests: a tag with an inadmissible content type")
     CHECK(type_of(as_string({0xc1, 0x41, 0x33})) == cbor::type::tag);
     CHECK(type_of(as_string({0xc1, 0xc0, 0x00})) == cbor::type::tag);
     CHECK(type_of(as_string({0xc2, 0x00})) == cbor::type::unsigned_bignum);
-    CHECK(cbor::structs<std::uint64_t>::decode(as_string({0xc2, 0x00})) == std::unexpected(error::incorrect_type));
+    auto const tree = cbor::decode(as_string({0xc2, 0x00}));
+    REQUIRE(tree.has_value());
+    auto const got = (*tree)->get<std::uint64_t>();
+    REQUIRE_FALSE(got.has_value());
+    CHECK(cbor::structs<std::uint64_t>::decode(as_string({0xc2, 0x00})) == std::unexpected(got.error()));
+    CHECK(cbor::structs<std::uint64_t>::decode(as_string({0xc2, 0x00})) ==
+          std::unexpected(error::inadmissible_type_for_tag_content));
     CHECK(cbor::structs<std::chrono::sys_seconds>::decode(as_string({0xc1, 0x41, 0x33})) ==
           std::unexpected(error::inadmissible_type_for_tag_content));
     CHECK(cbor::structs<std::chrono::sys_seconds>::decode(as_string({0xc1, 0xc0, 0x00})) ==

@@ -453,12 +453,6 @@ class reflection
                               "cbor::schema takes a class with a base class only through "
                               "CBOR_DEFINE_DERIVED_TYPE_MEMBERS or describe_members<T>::base, which names its one "
                               "direct base class.");
-#if !defined(__cpp_impl_reflection) && defined(BOOST_PFR_ENABLED) && BOOST_PFR_ENABLED
-                if constexpr (std::is_aggregate_v<U> && !describes_array<U>() && !has_described_base<U>)
-                    static_assert(boost::pfr::tuple_size_v<U> == describe::members_count<U>,
-                                  "cbor::schema lists each member of an aggregate; Boost.PFR counts another "
-                                  "number of members.");
-#endif
                 if constexpr (tag_declared<U>())
                     static_assert(describe_members<U>::tag.has_value(),
                                   "cbor::schema takes a struct with a tag; cbor::untagged is for cbor::structs.");
@@ -923,7 +917,8 @@ class reflection
         if constexpr (members_of_class<U>()) {
             static_assert(pointers_unique<U>(), "cbor::describe_members lists a member twice.");
             static_assert(reflected_members_listed<U>(),
-                          "cbor::describe_members lists other members than reflection reads with unprivileged().");
+                          "cbor::describe_members lists other members than the type has: reflection with "
+                          "unprivileged() reads them, or a structured binding counts them.");
         }
         static_assert(keys_unique(describe_members<U>::members), "cbor::describe_members gives two members the same key.");
         static_assert(annotations_absent<U>(),
@@ -978,6 +973,16 @@ class reflection
             return []<std::size_t... I>(std::index_sequence<I...>) {
                 return (listed_once<U, r[I]>() && ...);
             }(std::make_index_sequence<r.size()>{});
+#elif defined(__has_builtin)
+#if __has_builtin(__builtin_structured_binding_size)
+        if constexpr (requires { __builtin_structured_binding_size(U); })
+            return !std::is_aggregate_v<U> || has_described_base<U> ||
+                   __builtin_structured_binding_size(U) == describe::members_count<U>;
+        else
+            return true;
+#else
+        return true;
+#endif
 #else
         return true;
 #endif
