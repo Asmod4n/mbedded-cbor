@@ -348,7 +348,8 @@ struct std::is_error_code_enum<cbor::error> : std::true_type {};
 template <>
 struct std::formatter<cbor::error> : std::formatter<std::string>
 {
-    auto format(cbor::error const e, std::format_context &ctx) const
+    template <class FormatContext>
+    auto format(cbor::error const e, FormatContext &ctx) const
     {
         return std::formatter<std::string>::format(std::error_code{e}.message(), ctx);
     }

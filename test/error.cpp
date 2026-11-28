@@ -7,6 +7,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <vector>
 
 using cbor::error;
 
@@ -108,4 +109,16 @@ TEST_CASE("error: std::format writes the message of the error_code")
     CHECK_EQ(std::format("{}", error::key_not_found), "key not found");
     for (error const e : every_error)
         CHECK_EQ(std::format("{}", e), std::error_code{e}.message());
+}
+
+// std::formattable needs a format over every format context, and a range formatter calls the formatter of its
+// elements. [format.range.formatter] writes each element of a std::vector as a string in its debug form, inside
+// brackets, separated by ", ".
+TEST_CASE("error: std::formattable holds, and std::format writes a std::vector of errors")
+{
+    CHECK(std::formattable<error, char>);
+    CHECK_EQ(std::format("{}", std::vector<error>{error::key_not_found, error::invalid_path}),
+             std::format("[\"{}\", \"{}\"]", std::error_code{error::key_not_found}.message(),
+                         std::error_code{error::invalid_path}.message()));
+    CHECK_EQ(std::format("{}", std::vector<error>{}), "[]");
 }
