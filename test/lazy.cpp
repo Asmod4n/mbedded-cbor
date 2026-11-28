@@ -1400,6 +1400,36 @@ TEST_CASE("lazy::take: only an owning rvalue range compiles")
     CHECK_EQ(l->encoded().data(), data.data());
 }
 
+// get<float>() reads a value as item::get<double>() reads it, and then gives number_out_of_range where float does
+// not hold the value exactly, as get<std::uint8_t>() does for 300. 2^24 + 1 needs 25 bits of significand.
+TEST_CASE("lazy::get<float>: a value that float holds exactly, else number_out_of_range")
+{
+    CHECK_EQ(lazy_of_edn("1.5_3").get<float>(), 1.5f);
+    CHECK_EQ(lazy_of_edn("1.5_1").get<float>(), 1.5f);
+    CHECK_EQ(lazy_of_edn("-21").get<float>(), -21.0f);
+    CHECK_EQ(lazy_of_edn("16777216").get<float>(), 16777216.0f);
+    CHECK_EQ(lazy_of_edn("16777217").get<float>(), std::unexpected(error::number_out_of_range));
+    CHECK_EQ(lazy_of_edn("0.1_3").get<float>(), std::unexpected(error::number_out_of_range));
+    CHECK_EQ(lazy_of_edn("\"a\"").get<float>(), std::unexpected(error::incorrect_type));
+}
+
+// get<std::string>() gives a text that owns its bytes, so it stays valid after the lazy and its bytes end.
+TEST_CASE("lazy::get<std::string>: a copy of the text")
+{
+    std::string text;
+    {
+        cbor::lazy const doc = lazy_of_edn(R"({"name": "ann"})");
+        auto const at_name = doc.at("name");
+        REQUIRE(at_name.has_value());
+        auto const name = at_name->get<std::string>();
+        REQUIRE(name.has_value());
+        text = *name;
+    }
+    CHECK_EQ(text, "ann"s);
+    CHECK_EQ(lazy_of_edn("1").get<std::string>(), std::unexpected(error::incorrect_type));
+    CHECK_EQ(lazy_of_edn("h'61'").get<std::string>(), std::unexpected(error::incorrect_type));
+}
+
 template <class Owner>
 constexpr bool lazy_views = requires(Owner const &owner) { cbor::lazy::view(owner); };
 

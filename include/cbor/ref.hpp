@@ -273,7 +273,8 @@ struct tree_owner;
  * cbor::ref::clone() makes it for a `T` that is not a single text or byte view.
  * The copy and the value share one `std::shared_ptr`, so a view in it stays valid after the bytes of the `ref` end.
  * A copy of an `owning` shares the value and copies nothing.
- * It has no `==` and no public constructor.
+ * It has no public constructor.
+ * `==` compares the values where `T` has `==`.
  * The value is `const`.
  * `*` and `->` on a temporary `owning` do not compile.
  *
@@ -327,6 +328,20 @@ public:
     }
 
     void operator->() const && = delete;
+
+    /** @brief Compares the values of two owning values. */
+    friend bool operator==(owning const &a, owning const &b)
+        requires std::equality_comparable<T>
+    {
+        return *a.held == *b.held;
+    }
+
+    /** @brief Compares the value of an owning value with a value. */
+    friend bool operator==(owning const &a, T const &b)
+        requires std::equality_comparable<T>
+    {
+        return *a.held == b;
+    }
 };
 
 }

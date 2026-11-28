@@ -487,31 +487,27 @@ class heads
         }
 
         template <class T>
-            requires(detail::integer<T> || std::same_as<T, bool> || std::same_as<T, double> ||
-                     std::same_as<T, simple_value> || std::same_as<T, std::nullptr_t> ||
+            requires(detail::integer<T> || std::same_as<T, bool> || std::same_as<T, float> ||
+                     std::same_as<T, double> || std::same_as<T, simple_value> || std::same_as<T, std::nullptr_t> ||
                      std::same_as<T, std::string_view> || std::same_as<T, std::span<std::byte const>>)
         CBOR_ALWAYS_INLINE std::expected<T, error> decode_value(head const h)
         {
-            if constexpr (detail::integer<T> || std::same_as<T, double>)
+            if constexpr (detail::integer<T> || std::floating_point<T>)
                 if (is_bignum(h.major, h.argument)) [[unlikely]]
                     return decode_bignum_value<T>(h.argument);
             if constexpr (detail::integer<T>) {
                 if (h.major != major_type::unsigned_integer && h.major != major_type::negative_integer) [[unlikely]]
                     return std::unexpected(error::incorrect_type);
                 return integer_value<T>(h.major == major_type::negative_integer, h.argument);
-            } else if constexpr (std::same_as<T, double>) {
+            } else if constexpr (std::floating_point<T>) {
                 if (h.major == major_type::unsigned_integer || h.major == major_type::negative_integer)
-                    return integer_value<double>(h.major == major_type::negative_integer, h.argument);
-                if (h.major != major_type::simple) [[unlikely]]
+                    return integer_value<T>(h.major == major_type::negative_integer, h.argument);
+                if (!is_floating_point(h.major, h.info)) [[unlikely]]
                     return std::unexpected(error::incorrect_type);
-                switch (static_cast<rfc8949::simple_information>(h.info)) {
-                case rfc8949::simple_information::half_precision_float:
-                case rfc8949::simple_information::single_precision_float:
-                case rfc8949::simple_information::double_precision_float:
-                    return detail::ieee754::decode_float(h.info, h.argument);
-                [[unlikely]] default:
-                    return std::unexpected(error::incorrect_type);
-                }
+                if constexpr (std::same_as<T, float>)
+                    if (!detail::ieee754::float_holds(h.info, h.argument)) [[unlikely]]
+                        return std::unexpected(error::number_out_of_range);
+                return detail::ieee754::decode_float<T>(h.info, h.argument);
             } else if constexpr (std::same_as<T, bool>) {
                 if (!is_boolean(h)) [[unlikely]]
                     return std::unexpected(error::incorrect_type);

@@ -1737,6 +1737,26 @@ TEST_CASE("structs: clone of a ref copies every view of the struct, recursively"
     CHECK_EQ(own, "xyz"s);
 }
 
+// owning<T> holds a value as ref<T> does, so == compares the values as it does for ref<T>. Two clones of one
+// value are equal although each owns its own copy of the bytes, and a clone of another value is not equal.
+TEST_CASE("structs: owning compares the values with ==")
+{
+    auto encoded = cbor::encode(std::vector<std::string_view>{"a", "bc"});
+    REQUIRE(encoded.has_value());
+    auto const read = cbor::structs<std::vector<std::string_view>>::decode(std::move(*encoded));
+    REQUIRE(read.has_value());
+    auto const first = read->clone();
+    auto const second = read->clone();
+    CHECK(first == second);
+    CHECK(first == std::vector<std::string_view>{"a", "bc"});
+    CHECK_FALSE(first == std::vector<std::string_view>{"a"});
+    auto other = cbor::encode(std::vector<std::string_view>{"a"});
+    REQUIRE(other.has_value());
+    auto const read_other = cbor::structs<std::vector<std::string_view>>::decode(std::move(*other));
+    REQUIRE(read_other.has_value());
+    CHECK_FALSE(first == read_other->clone());
+}
+
 // A map whose count claims more pairs than its bytes can hold gives too_little_data before any pair is read. A duplicate
 // key in the first pairs is not reached.
 TEST_CASE("structs: a count longer than the bytes is too_little_data before the first pair")

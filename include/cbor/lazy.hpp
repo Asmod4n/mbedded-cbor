@@ -502,14 +502,16 @@ public:
      * |---|---|
      * | an integer type | an integer or a bignum that fits `T` |
      * | `double` | a float, or an integer or a bignum that a `double` holds exactly |
+     * | `float` | a float, an integer or a bignum that a `float` holds exactly |
      * | `bool`, `std::nullptr_t` | `false` or `true`, `null` |
      * | `cbor::simple_value` | a simple value |
      * | `std::string_view`, `std::span<std::byte const>` | a text, a byte string, as a `ref` |
+     * | `std::string` | a text, as a copy |
      * | `cbor::typed_array` | a typed array (RFC 8746), as a `ref` |
      * | `std::float128_t` | an element of a typed array of 128-bit floats |
      *
      * A `ref` views the bytes and holds their owner.
-     * Nothing is copied.
+     * Only a `std::string` copies the bytes of the text.
      * The call passes a tag that it does not interpret.
      *
      * @code{.example}
@@ -531,15 +533,16 @@ public:
      * @endcode
      *
      * @retval incorrect_type the value is of another kind
-     * @retval number_out_of_range the number does not fit `T`
+     * @retval number_out_of_range the number does not fit `T`, or a `float` does not hold the value exactly
      * @retval too_little_data a string is longer than the bytes that are left
+     * @throws std::bad_alloc an allocation of a `std::string` fails
      * @snippet doc_reference_lazy.cpp get
      * @see cbor::lazy::at()
      * @see cbor::lazy::type()
      * @see cbor::lazy::to_item()
      */
     template <class T>
-        requires scalar_result<T> || view_result<T>
+        requires scalar_result<T> || view_result<T> || std::same_as<T, float> || std::same_as<T, std::string>
     result<std::conditional_t<view_result<T>, ref<T>, T>> get() const;
 
     /**
@@ -647,7 +650,7 @@ private:
     std::expected<lazy_entries, error> entries_or_error() const;
 
     template <class T>
-        requires scalar_result<T> || view_result<T>
+        requires scalar_result<T> || view_result<T> || std::same_as<T, float> || std::same_as<T, std::string>
     std::expected<std::conditional_t<view_result<T>, ref<T>, T>, error> get_or_error() const;
 
     template <class Entries = lazy_entries>
@@ -1763,14 +1766,14 @@ inline std::expected<lazy, error> lazy::select_integer_key_or_index(detail::head
 }
 
 template <class T>
-    requires scalar_result<T> || view_result<T>
+    requires scalar_result<T> || view_result<T> || std::same_as<T, float> || std::same_as<T, std::string>
 result<std::conditional_t<view_result<T>, ref<T>, T>> lazy::get() const
 {
     return result<std::conditional_t<view_result<T>, ref<T>, T>>(get_or_error<T>());
 }
 
 template <class T>
-    requires scalar_result<T> || view_result<T>
+    requires scalar_result<T> || view_result<T> || std::same_as<T, float> || std::same_as<T, std::string>
 std::expected<std::conditional_t<view_result<T>, ref<T>, T>, error> lazy::get_or_error() const
 {
     throw_logic_error_if_no_top_level("cbor::lazy: the lazy holds no top-level item");
@@ -1813,6 +1816,11 @@ std::expected<std::conditional_t<view_result<T>, ref<T>, T>, error> lazy::get_or
                 if (!value) [[unlikely]]
                     return std::unexpected(value.error());
                 return ref<T>(source.owner, *value);
+            } else if constexpr (std::is_same_v<T, std::string>) {
+                auto const value = d.template decode_value<std::string_view>(h);
+                if (!value) [[unlikely]]
+                    return std::unexpected(value.error());
+                return std::string(*value);
             } else {
                 return d.template decode_value<T>(h);
             }

@@ -640,7 +640,12 @@ class basic_generic
         else if constexpr (std::same_as<U, simple_value>)
             return detail::heads::is_simple_value(h);
         else if constexpr (std::is_floating_point_v<U>)
-            return detail::heads::is_floating_point(h.major, h.info);
+            return h.major == major_type::unsigned_integer || h.major == major_type::negative_integer
+                       ? detail::validity::check_number_range<U>(h.major == major_type::negative_integer,
+                                                                 h.argument)
+                             .has_value()
+                       : detail::heads::is_floating_point(h.major, h.info) &&
+                             (std::same_as<U, double> || detail::ieee754::float_holds(h.info, h.argument));
         else if constexpr (detail::reflection::is_wide_integer<U>)
             return h.major == major_type::unsigned_integer || h.major == major_type::negative_integer ||
                    detail::heads::is_bignum(h.major, h.argument);
@@ -890,40 +895,13 @@ class basic_generic
             static_assert(detail::reflection::has_fixed_underlying_type<U>,
                           "cbor::structs reads an enum only with a fixed underlying type, because every value of that type is a value of the enum.");
             return read_integer<std::underlying_type_t<U>>(h, out);
-        } else if constexpr (std::is_integral_v<U>) {
-            return read_integer<U>(h, out);
-        } else if constexpr (std::is_floating_point_v<U>) {
-            static_assert(std::same_as<U, float> || std::same_as<U, double>, "cbor::structs reads and writes float and double only.");
-            if (h.major == major_type::unsigned_integer || h.major == major_type::negative_integer) {
-                auto const value = detail::heads::decoder<true>::integer_value<U>(
-                    h.major == major_type::negative_integer, h.argument);
-                if (!value) [[unlikely]]
-                    return std::unexpected(value.error());
-                out = *value;
-                return {};
-            }
-            if (!head_accepted<U>(h)) [[unlikely]]
-                return std::unexpected(error::incorrect_type);
-            if constexpr (std::same_as<U, double>) {
-                out = detail::ieee754::decode_float(h.info, h.argument);
-            } else if (h.info ==
-                       std::to_underlying(rfc8949::simple_information::half_precision_float)) {
-                out = detail::ieee754::float_decode_binary16(static_cast<std::uint16_t>(h.argument));
-            } else if (h.info ==
-                       std::to_underlying(rfc8949::simple_information::single_precision_float)) {
-                out = std::bit_cast<float>(static_cast<std::uint32_t>(h.argument));
-            } else {
-                double const value = std::bit_cast<double>(h.argument);
-                constexpr int narrow =
-                    detail::ieee754::double_precision.significand_bits - detail::ieee754::single_precision.significand_bits;
-                if (detail::ieee754::is_nan(detail::ieee754::double_precision, h.argument)
-                        ? (h.argument & ((std::uint64_t{1} << narrow) - 1u)) != 0
-                        : detail::ieee754::preferred_float_info(value) ==
-                              rfc8949::simple_information::double_precision_float) [[unlikely]]
-                    return std::unexpected(error::number_out_of_range);
-                out = std::bit_cast<float>(static_cast<std::uint32_t>(
-                    detail::ieee754::encode_float(rfc8949::simple_information::single_precision_float, value)));
-            }
+        } else if constexpr (std::is_integral_v<U> || std::is_floating_point_v<U>) {
+            static_assert(std::is_integral_v<U> || std::same_as<U, float> || std::same_as<U, double>,
+                          "cbor::structs reads and writes float and double only.");
+            auto const value = d.template decode_value<U>(h);
+            if (!value) [[unlikely]]
+                return std::unexpected(value.error());
+            out = *value;
             return {};
         } else if constexpr (std::same_as<U, std::nullptr_t>) {
             if (!detail::heads::is_null(h)) [[unlikely]]
@@ -2766,7 +2744,10 @@ public:
      * the item: from `std::make_unique`, from `std::make_shared`, or for a `U*` an object that the owner of the
      * cbor::ref keeps. A `U*` is valid while a copy of the cbor::ref lives. Each pointer gets its own object.
      * `decode` reads no tag 28 and no tag 29; cbor::structs::decode_cycles() reads them.
-     * A `float` or `double` takes an integer that it holds exactly.
+     * A `float` or `double` takes an integer or a bignum that it holds exactly, and a `float` takes a float of any
+     * width that it holds exactly. An integer member takes a bignum that it holds. Each gives
+     * number_out_of_range for another value, as cbor::lazy::get() does.
+     * A `std::variant` takes the first alternative that takes the value, in the order of the alternatives.
      * A `std::vector`, `std::array` or `std::deque` of a number takes an array of the numbers and an RFC 8746 typed
      * array. A `std::vector<std::uint8_t>` or `std::vector<std::byte>` also takes a byte string.
      *

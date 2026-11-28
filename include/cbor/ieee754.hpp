@@ -6,6 +6,7 @@
 #include "error.hpp"
 
 #include <bit>
+#include <concepts>
 #include <cstdint>
 #include <limits>
 #include <utility>
@@ -225,19 +226,41 @@ public:
         return std::bit_cast<double>(significand_zero_pad(p, argument) | exponent);
     }
 
-    static constexpr double decode_float(std::uint8_t const info, std::uint64_t const argument)
+    static constexpr bool float_holds(std::uint8_t const info, std::uint64_t const argument)
     {
-        if (info == std::to_underlying(rfc8949::simple_information::half_precision_float)) {
-            if (is_nan(half_precision, argument)) [[unlikely]]
-                return decode_nan(half_precision, argument);
-            return static_cast<double>(float_decode_binary16(static_cast<std::uint16_t>(argument)));
+        if (info != std::to_underlying(rfc8949::simple_information::double_precision_float))
+            return true;
+        constexpr int narrow = double_precision.significand_bits - single_precision.significand_bits;
+        if (is_nan(double_precision, argument))
+            return (argument & ((std::uint64_t{1} << narrow) - 1u)) == 0;
+        return preferred_float_info(std::bit_cast<double>(argument)) !=
+               rfc8949::simple_information::double_precision_float;
+    }
+
+    template <class T = double>
+        requires(std::same_as<T, float> || std::same_as<T, double>)
+    static constexpr T decode_float(std::uint8_t const info, std::uint64_t const argument)
+    {
+        if constexpr (std::same_as<T, float>) {
+            if (info == std::to_underlying(rfc8949::simple_information::half_precision_float))
+                return float_decode_binary16(static_cast<std::uint16_t>(argument));
+            if (info == std::to_underlying(rfc8949::simple_information::single_precision_float))
+                return std::bit_cast<float>(static_cast<std::uint32_t>(argument));
+            return std::bit_cast<float>(static_cast<std::uint32_t>(
+                encode_float(rfc8949::simple_information::single_precision_float, std::bit_cast<double>(argument))));
+        } else {
+            if (info == std::to_underlying(rfc8949::simple_information::half_precision_float)) {
+                if (is_nan(half_precision, argument)) [[unlikely]]
+                    return decode_nan(half_precision, argument);
+                return static_cast<double>(float_decode_binary16(static_cast<std::uint16_t>(argument)));
+            }
+            if (info == std::to_underlying(rfc8949::simple_information::single_precision_float)) {
+                if (is_nan(single_precision, argument)) [[unlikely]]
+                    return decode_nan(single_precision, argument);
+                return static_cast<double>(std::bit_cast<float>(static_cast<std::uint32_t>(argument)));
+            }
+            return std::bit_cast<double>(argument);
         }
-        if (info == std::to_underlying(rfc8949::simple_information::single_precision_float)) {
-            if (is_nan(single_precision, argument)) [[unlikely]]
-                return decode_nan(single_precision, argument);
-            return static_cast<double>(std::bit_cast<float>(static_cast<std::uint32_t>(argument)));
-        }
-        return std::bit_cast<double>(argument);
     }
 
     struct float_key {
