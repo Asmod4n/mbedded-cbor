@@ -451,11 +451,10 @@ static double lazy_sum(cbor::lazy const &l)
 static double lazy_field()
 {
     auto const document = cbor::lazy::view(plain);
-    auto const v = document
-                       .and_then([](cbor::lazy const &l) { return l.at("cars"); })
-                       .and_then([](cbor::lazy const &l) { return l.at(std::size_t{500}); })
-                       .and_then([](cbor::lazy const &l) { return l.at("engine"); })
-                       .and_then([](cbor::lazy const &l) { return l.at("cc"); });
+    auto const cars = document.and_then([](cbor::lazy const &l) { return l.at("cars"); });
+    auto const car = cars.and_then([](cbor::lazy const &l) { return l.at(std::size_t{500}); });
+    auto const engine = car.and_then([](cbor::lazy const &l) { return l.at("engine"); });
+    auto const v = engine.and_then([](cbor::lazy const &l) { return l.at("cc"); });
     if (!v) [[unlikely]] std::abort();
     return num(v->get<std::uint64_t>());
 }

@@ -170,21 +170,23 @@ A vector of fixed-size structs is checked once. Then element `i` is at
 Read one field (`cars[500].engine.cc`) of the carsales message of 1000 cars. The
 number says how many times faster mbedded-cbor is than the library beside it.
 
-| mbedded-cbor | Library beside it | g++ 16 | clang 23 |
-|---|---|---|---|
-| `lazy` | tinycbor | 6.6× | 5.1× |
-| `at_path` | jsoncons JSONPath | 50× | 47× |
-| `item` | jsoncons `json` | 3.2× | 4.1× |
-| `structs` | jsoncons `decode_cbor<T>` | 8.6× | 13× |
-| `schema`, unverified | FlatBuffers without Verifier | 0.40× | 0.27× |
+| mbedded-cbor | Library beside it | Faster by |
+|---|---|---|
+| `lazy` | tinycbor | 6.8× |
+| `at_path` | jsoncons JSONPath | 53× |
+| `item` | jsoncons `json` | 14× |
+| `structs` | jsoncons `decode_cbor<T>` | 9.5× |
+| `schema` | FlatBuffers with Verifier | 1600× |
+| `schema`, unverified | FlatBuffers without Verifier | 0.13× |
 
-`schema`, unverified checks every bound and FlatBuffers without its Verifier
-checks none, so FlatBuffers is faster here. Where both check the whole message,
-a read of the whole message by `schema` takes the time of FlatBuffers with its
-Verifier divided by 1.3 (g++ 16) or 1.5 (clang 23).
+`schema` checks only the items on its path. The FlatBuffers Verifier checks
+the whole message before the first read. `schema`, unverified checks every
+bound, and FlatBuffers without its Verifier checks none, so FlatBuffers is
+faster there. A read of the whole message takes 83 µs with `schema` and
+62 µs with FlatBuffers and its Verifier.
 
-Intel Xeon (Sapphire Rapids) VM with 4 cpus, Debian sid, `-O2 -march=native`,
-median of 5 runs, at commit cb28a52. The tables for the whole message and for
+g++ 16, `-O2 -march=native`, Intel Xeon (Sapphire Rapids) VM with 4 cpus,
+Debian sid, median of 5 runs, at commit 27d5e892. The tables for the whole message and for
 writing, the notes and the method are in [bench/README.md](bench/README.md#kinds-tablesh);
 the code of each library, task by task, is in [bench/comparison.md](bench/comparison.md).
 

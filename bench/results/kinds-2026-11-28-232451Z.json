@@ -1,0 +1,207 @@
+{
+ "what": "kinds table: carsales (bench/cars.json), bench/compare.cpp, bench/kinds-table.sh",
+ "context": {
+  "resolved_march": "graniterapids",
+  "compilers": [
+   "g++-16 (Debian 16.2.0-5) 16.2.0"
+  ],
+  "binaries": {
+   "g++-16.LAZY_FIELD": {
+    "binary": "g++-16.LAZY_FIELD",
+    "comment": "String dump of section '.comment':\n  [     0]  GCC: (Debian 16.2.0-5) 16.2.0",
+    "libraries": {
+     "libbenchmark.so.1.9.1": "/usr/lib/x86_64-linux-gnu/libbenchmark.so.1.9.1",
+     "libstdc++.so.6": "/usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.36",
+     "libc.so.6": "/usr/lib/x86_64-linux-gnu/libc.so.6",
+     "libm.so.6": "/usr/lib/x86_64-linux-gnu/libm.so.6"
+    }
+   }
+  },
+  "libc": "ldd (Debian GLIBC 2.43-7) 2.43",
+  "level_two_cache": "2048K",
+  "kernel": "6.18.44-fc-v880",
+  "scheduler": "no sched_ext state (kernel default)",
+  "virtualization": "docker ",
+  "host_in_container": "no",
+  "host_user": "root 0",
+  "container": "podman compiler, user 65534, network none",
+  "cpu": {
+   "model": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+   "flags_sha256": "15c549c6abba3b2839f5ae941760c3918e8f639fb0814cefc6050e97d8593430",
+   "cpus": 4,
+   "l3": "516096K"
+  },
+  "uid": 65534,
+  "priority": "nice -10 granted",
+  "threads": 1,
+  "pinned": false,
+  "cpu_left_to_the_machine": "each bench process is single-threaded on 4 cpus",
+  "gate_before_build": [
+   "gate: vmstat 1 5",
+   "procs -----------memory---------- ---swap-- -----io---- -system-- -------cpu-------",
+   " r  b   swpd   free   buff  cache   si   so    bi    bo   in   cs us sy id wa st gu",
+   " 0  0      0 15246400  15752 794384    0    0   457  3542  646    1 27  2 71  0  0  0",
+   " 0  0      0 15246416  15752 794396    0    0     0     0  166  120  0  0 100  0  0  0",
+   " 0  0      0 15246416  15752 794396    0    0     0     0   69   62  0  0 100  0  0  0",
+   " 0  0      0 15246416  15752 794396    0    0     0     0  102  102  0  0 100  0  0  0",
+   " 0  0      0 15246416  15752 794396    0    0     0     0   99  102  0  0 100  0  0  0",
+   "gate: ps --sort=-pcpu (top 7)",
+   "  PID USER     %CPU  NI COMMAND",
+   "  103 root      1.3   0 claude",
+   "    1 root      0.0   0 process_api",
+   "   95 root      0.0   0 environment-man",
+   "10493 root      0.0   0 kworker/u16:0-kvfree_rcu_reclaim",
+   "   15 root      0.0   0 rcu_preempt",
+   "   85 root      0.0 -20 kworker/3:1H-kblockd",
+   " 4882 root      0.0   0 kworker/u16:1-events_unbound",
+   "gate: busy 0.0% of all cpus (limit 10%), steal 0.0%, iowait 0.0%: idle enough"
+  ],
+  "gate_before_runs": [
+   "gate: vmstat 1 5",
+   "procs -----------memory---------- ---swap-- -----io---- -system-- -------cpu-------",
+   " r  b   swpd   free   buff  cache   si   so    bi    bo   in   cs us sy id wa st gu",
+   " 0  0      0 14400780  15752 795784    0    0   456  3539  646    1 27  2 71  0  0  0",
+   " 0  0      0 14435132  15752 795572    0    0     0   268  190  178  0  0 100  0  0  0",
+   " 0  0      0 14475452  15752 795572    0    0     0     0  120  114  0  0 100  0  0  0",
+   " 0  0      0 14499644  15752 795572    0    0     0     0   66   81  0  0 100  0  0  0",
+   " 0  0      0 14531900  15752 795572    0    0     0     0   78   99  0  0 100  0  0  0",
+   "gate: ps --sort=-pcpu (top 7)",
+   "  PID USER     %CPU  NI COMMAND",
+   "  103 root      1.3   0 claude",
+   "    1 root      0.0   0 process_api",
+   "   95 root      0.0   0 environment-man",
+   "10493 root      0.0   0 kworker/u16:0-kvfree_rcu_reclaim",
+   "   15 root      0.0   0 rcu_preempt",
+   "   85 root      0.0 -20 kworker/3:1H-kblockd",
+   " 4882 root      0.0   0 kworker/u16:1-ext4-rsv-conversion",
+   "gate: busy 0.0% of all cpus (limit 10%), steal 0.0%, iowait 0.0%: idle enough"
+  ],
+  "steal_limit_percent": 3,
+  "rounds_detail": [
+   {
+    "round": 1,
+    "attempt": 1,
+    "wall_s": 7.92172384262085,
+    "kept": true,
+    "steal_percent_of_cpu_time": 0.03156565656565657
+   },
+   {
+    "round": 2,
+    "attempt": 2,
+    "wall_s": 7.977885007858276,
+    "kept": true,
+    "steal_percent_of_cpu_time": 0.06261740763932373
+   },
+   {
+    "round": 3,
+    "attempt": 3,
+    "wall_s": 7.941967010498047,
+    "kept": true,
+    "steal_percent_of_cpu_time": 0.06287331027978624
+   },
+   {
+    "round": 4,
+    "attempt": 4,
+    "wall_s": 7.964843988418579,
+    "kept": true,
+    "steal_percent_of_cpu_time": 0.0
+   },
+   {
+    "round": 5,
+    "attempt": 5,
+    "wall_s": 7.9704430103302,
+    "kept": true,
+    "steal_percent_of_cpu_time": 0.06271558482282848
+   }
+  ],
+  "failed": [],
+  "stderr_of_runs": "",
+  "packages": [
+   "libbenchmark-dev 1.9.1-1+b2",
+   "libc6 2.43-7",
+   "libcapnp-dev 1.5.0-2",
+   "libflatbuffers-dev 23.5.26+dfsg-4+b2",
+   "libjsoncons-dev 1.5.0-2",
+   "libstdc++6 16.2.0-5",
+   "libtinycbor-dev 7.0-1"
+  ],
+  "flags": "-O2 -march=native -falign-functions=64 -falign-loops=64 -fPIE -pie -DNDEBUG",
+  "rounds": 5,
+  "min_time": "1s",
+  "warnings": {
+   "g++-16": "-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion -Wold-style-cast -Werror -Wnull-dereference "
+  },
+  "commit": "6940f35b22aa398200f38bcc0a0b4028be7f53d7-dirty"
+ },
+ "results": {
+  "g++-16.LAZY_FIELD": {
+   "unit": "ns",
+   "repetitions": [
+    91330.36950764657,
+    91609.8965472811,
+    89716.68209265132,
+    92605.34668059774,
+    92003.55248018025
+   ],
+   "median": 91609.8965472811,
+   "spread": 0.03219763059185876,
+   "check": 7008.0,
+   "expected": 7008.0,
+   "bytes_written": 0,
+   "bytes_plain": 440957,
+   "bytes_packed": 155856
+  },
+  "g++-16.MB_FIELD": {
+   "unit": "ns",
+   "repetitions": [
+    25.031755139059925,
+    25.02825204181623,
+    25.450835864986256,
+    24.811149537905568,
+    25.836941947179913
+   ],
+   "median": 25.031755139059925,
+   "spread": 0.0413440097850839,
+   "check": 7008.0,
+   "expected": 7008.0,
+   "bytes_written": 0,
+   "bytes_plain": 440957,
+   "bytes_packed": 155856
+  },
+  "g++-16.MB_FIELD_AA": {
+   "unit": "ns",
+   "repetitions": [
+    24.804538875263884,
+    25.629908267830864,
+    25.569226526324538,
+    25.730584757479907,
+    24.777438219499704
+   ],
+   "median": 25.569226526324538,
+   "spread": 0.038468324672487064,
+   "check": 7008.0,
+   "expected": 7008.0,
+   "bytes_written": 0,
+   "bytes_plain": 440957,
+   "bytes_packed": 155856
+  },
+  "g++-16.TC_FIELD": {
+   "unit": "ns",
+   "repetitions": [
+    627485.3937733223,
+    620317.2647463878,
+    642009.1549644588,
+    611056.3829786472,
+    641288.0097904679
+   ],
+   "median": 627485.3937733223,
+   "spread": 0.050654526894768015,
+   "check": 7008.0,
+   "expected": 7008.0,
+   "bytes_written": 0,
+   "bytes_plain": 440957,
+   "bytes_packed": 155856
+  }
+ },
+ "check_failures": []
+}
