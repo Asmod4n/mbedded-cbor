@@ -268,7 +268,8 @@ Or take it with FetchContent:
 include(FetchContent)
 FetchContent_Declare(mbedded-cbor
     GIT_REPOSITORY https://github.com/Asmod4n/mbedded-cbor
-    GIT_TAG main)
+    GIT_TAG main
+    SYSTEM)
 FetchContent_MakeAvailable(mbedded-cbor)
 ```
 
