@@ -32,6 +32,7 @@
 #include <type_traits>
 #include <unordered_map>
 #include <variant>
+#include <utility>
 #include <vector>
 
 using namespace std::string_literals;
@@ -308,6 +309,28 @@ TEST_CASE("structs: decode checks that the owner holds an object")
     auto const held = cbor::structs<cose_sign1>::decode(holds_bytes);
     REQUIRE(held.has_value());
     CHECK_EQ(static_cast<void const *>(std::get<2>((*held)->content).data()), static_cast<void const *>(std::span(*bytes).subspan(12).data()));
+}
+
+template <class Encoded>
+constexpr bool structs_decodes = requires(Encoded &&encoded) { cbor::structs<int>::decode(std::forward<Encoded>(encoded)); };
+
+template <class Encoded>
+constexpr bool structs_decodes_cycles =
+    requires(Encoded &&encoded) { cbor::structs<int>::decode_cycles(std::forward<Encoded>(encoded)); };
+
+// The one-argument form of decode moves the bytes into the owner of the result, so a view in T stays valid. A string
+// that the caller still names would be copied or left behind, so an lvalue does not compile, and the caller writes
+// std::move. The rvalue rows show that the moved form compiles.
+TEST_CASE("structs: decode of an lvalue owner of bytes does not compile")
+{
+    CHECK(structs_decodes<std::string>);
+    CHECK(structs_decodes<std::vector<char>>);
+    CHECK_FALSE(structs_decodes<std::string &>);
+    CHECK_FALSE(structs_decodes<std::string const &>);
+    CHECK_FALSE(structs_decodes<std::vector<char> &>);
+    CHECK(structs_decodes_cycles<std::string>);
+    CHECK_FALSE(structs_decodes_cycles<std::string &>);
+    CHECK_FALSE(structs_decodes_cycles<std::string const &>);
 }
 
 // CTAP 2.1 6.2.2: a nested struct under an integer key, text keys inside it, and an absent optional user.

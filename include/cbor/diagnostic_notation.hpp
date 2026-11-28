@@ -3196,11 +3196,13 @@ result<std::string> diagnostic_notation(Encoded &&encoded)
 }
 
 /**
- * @brief Does not compile: a `char const *` or `char *` gives no length, and the bytes of CBOR can hold a NUL.
+ * @brief Does not compile: a `char const *`, a `char *` and a `char` array give no length of the bytes of CBOR, which can hold a NUL.
  * @ingroup tools
  */
 template <detail::c_string P>
-result<std::string> diagnostic_notation(P &&) = delete;
+result<std::string> diagnostic_notation(P &&) =
+    CBOR_DELETE("cbor: a char pointer or a char array gives no length of the bytes of CBOR, "
+                "which can hold a NUL; pass std::string_view(arr, N) or a std::span of the bytes");
 
 /**
  * @brief Gives the CBOR bytes that the extended diagnostic notation (EDN) in @p text writes.

@@ -4881,10 +4881,12 @@ public:
     }
 
     /**
-     * @brief Does not compile: a `char const *` or `char *` gives no length, and the bytes of CBOR can hold a NUL.
+     * @brief Does not compile: a `char const *`, a `char *` and a `char` array give no length of the bytes of CBOR, which can hold a NUL.
      */
     template <fixed_string Path, detail::c_string P, std::convertible_to<std::size_t>... Index>
-    static void at_path(P &&, Index const...) = delete;
+    static void at_path(P &&, Index const...) =
+        CBOR_DELETE("cbor: a char pointer or a char array gives no length of the bytes of CBOR, "
+                    "which can hold a NUL; pass std::string_view(arr, N) or a std::span of the bytes");
 
     /**
      * @brief Reads the whole message into a `T` and returns it in a `cbor::ref<T>` that holds the owner of the bytes.
@@ -5085,10 +5087,12 @@ public:
     }
 
     /**
-     * @brief Does not compile: a `char const *` or `char *` gives no length, and the bytes of CBOR can hold a NUL.
+     * @brief Does not compile: a `char const *`, a `char *` and a `char` array give no length of the bytes of CBOR, which can hold a NUL.
      */
     template <fixed_string Path, detail::c_string P, std::convertible_to<std::size_t>... Index>
-    static void unverified_at_path(P &&, Index const...) = delete;
+    static void unverified_at_path(P &&, Index const...) =
+        CBOR_DELETE("cbor: a char pointer or a char array gives no length of the bytes of CBOR, "
+                    "which can hold a NUL; pass std::string_view(arr, N) or a std::span of the bytes");
 
     /**
      * @brief Reads the whole message as cbor::schema::decode() does, and does not check the data of the message.

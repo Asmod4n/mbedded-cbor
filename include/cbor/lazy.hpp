@@ -194,6 +194,14 @@ public:
     template <owning_range_of_bytes Encoded>
     static result<lazy> view(std::shared_ptr<Encoded const> owner);
     /**
+     * @brief Does not compile: the owner of the bytes is a `std::shared_ptr<T const>`, because a change of a `T` that
+     * is not const can free the bytes that a lazy reads.
+     */
+    template <owning_range_of_bytes Encoded>
+    static result<lazy> view(std::shared_ptr<Encoded> owner) =
+        CBOR_DELETE("cbor::lazy::view takes a std::shared_ptr<T const>: a change of a T that is not const can free "
+                    "the bytes that the lazy reads");
+    /**
      * @brief Makes the lazy of the top-level item in @p encoded, and moves the bytes into a new owner.
      *
      * Nothing is copied.
@@ -221,6 +229,13 @@ public:
      */
     template <owning_range_of_bytes Encoded>
     static result<lazy> adopt(Encoded &&encoded);
+    /**
+     * @brief Does not compile: cbor::lazy::adopt() moves the bytes into a new owner, so it takes an rvalue.
+     */
+    template <detail::lvalue_owning_range_of_bytes Encoded>
+    static result<lazy> adopt(Encoded &&) =
+        CBOR_DELETE("cbor::lazy::adopt moves the bytes into a new owner: pass std::move(encoded), or pass a "
+                    "std::shared_ptr<T const> to cbor::lazy::view");
 
     /**
      * @brief Gives the lazy of the value of a text key of a map.

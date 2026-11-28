@@ -106,11 +106,13 @@ result<T> at_path(Encoded &&encoded)
 }
 
 /**
- * @brief Does not compile: a `char const *` or `char *` gives no length, and the bytes of CBOR can hold a NUL.
+ * @brief Does not compile: a `char const *`, a `char *` and a `char` array give no length of the bytes of CBOR, which can hold a NUL.
  * @ingroup path
  */
 template <fixed_string Path, class T, detail::c_string P>
-result<T> at_path(P &&) = delete;
+result<T> at_path(P &&) =
+    CBOR_DELETE("cbor: a char pointer or a char array gives no length of the bytes of CBOR, "
+                "which can hold a NUL; pass std::string_view(arr, N) or a std::span of the bytes");
 
 /**
  * @brief Reads a view at a path in bytes that `owner` keeps alive.
@@ -1274,11 +1276,13 @@ result<T> at_path(Encoded &&encoded, path::query<T> const &e)
 }
 
 /**
- * @brief Does not compile: a `char const *` or `char *` gives no length, and the bytes of CBOR can hold a NUL.
+ * @brief Does not compile: a `char const *`, a `char *` and a `char` array give no length of the bytes of CBOR, which can hold a NUL.
  * @ingroup path
  */
 template <scalar_result T, detail::c_string P>
-result<T> at_path(P &&, path::query<T> const &) = delete;
+result<T> at_path(P &&, path::query<T> const &) =
+    CBOR_DELETE("cbor: a char pointer or a char array gives no length of the bytes of CBOR, "
+                "which can hold a NUL; pass std::string_view(arr, N) or a std::span of the bytes");
 
 /**
  * @brief Reads a view at a query in bytes that `owner` keeps alive.

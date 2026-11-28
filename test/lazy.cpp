@@ -1400,6 +1400,27 @@ TEST_CASE("lazy::take: only an owning rvalue range compiles")
     CHECK_EQ(l->encoded().data(), data.data());
 }
 
+template <class Owner>
+constexpr bool lazy_views = requires(Owner const &owner) { cbor::lazy::view(owner); };
+
+// A lazy reads the bytes of its owner at each step. A std::shared_ptr<std::string> lets the caller grow the string,
+// which can free the bytes that the lazy reads, so cbor::lazy::view takes the owner as std::shared_ptr<T const> and
+// refuses the other form. A std::shared_ptr<T> converts to std::shared_ptr<T const>, so the caller states the const
+// form and the call compiles.
+TEST_CASE("lazy::view: an owner of bytes that are not const does not compile")
+{
+    CHECK(lazy_views<std::shared_ptr<std::string const>>);
+    CHECK(lazy_views<std::shared_ptr<std::vector<char> const>>);
+    CHECK_FALSE(lazy_views<std::shared_ptr<std::string>>);
+    CHECK_FALSE(lazy_views<std::shared_ptr<std::vector<char>>>);
+    auto const encoded = cbor::encode(7);
+    REQUIRE(encoded.has_value());
+    auto const owner = std::make_shared<std::string>(*encoded);
+    auto const doc = cbor::lazy::view(std::shared_ptr<std::string const>(owner));
+    REQUIRE(doc.has_value());
+    CHECK_EQ(doc->get<int>(), 7);
+}
+
 // cbor::lazy is an aggregate, so cbor::lazy{} holds no top-level item, and so does the lazy inside a cache
 // entry that was not built. Each member read through the null pointer before this test existed; each one now
 // refuses it as a wrong use.

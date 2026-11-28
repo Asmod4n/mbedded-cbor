@@ -66,7 +66,9 @@ template <class T>
 concept byte_like = std::same_as<T, char> || std::same_as<T, unsigned char> || std::same_as<T, std::byte>;
 
 template <class P>
-concept c_string = std::same_as<std::remove_cvref_t<P>, char const *> || std::same_as<std::remove_cvref_t<P>, char *>;
+concept c_string = std::same_as<std::remove_cvref_t<P>, char const *> || std::same_as<std::remove_cvref_t<P>, char *> ||
+                   (std::is_bounded_array_v<std::remove_cvref_t<P>> &&
+                    std::same_as<std::remove_extent_t<std::remove_cvref_t<P>>, char>);
 
 }
 
@@ -77,6 +79,14 @@ concept owning_range_of_bytes = std::ranges::contiguous_range<R> && !std::ranges
 template <class R>
 concept borrowed_range_of_bytes = std::ranges::contiguous_range<R> && std::ranges::borrowed_range<R> &&
                          detail::byte_like<std::ranges::range_value_t<R>>;
+
+namespace detail
+{
+
+template <class E>
+concept lvalue_owning_range_of_bytes = std::is_lvalue_reference_v<E> && owning_range_of_bytes<std::remove_cvref_t<E>>;
+
+}
 
 namespace detail
 {

@@ -2805,6 +2805,14 @@ public:
     }
 
     /**
+     * @brief Does not compile: the first form of decode() moves the bytes into a new owner, so it takes an rvalue.
+     */
+    template <detail::lvalue_owning_range_of_bytes Encoded>
+    static result<ref<T>> decode(Encoded &&) =
+        CBOR_DELETE("cbor::structs::decode moves the bytes into a new owner: pass std::move(encoded), or pass a "
+                    "std::shared_ptr<T const>");
+
+    /**
      * @brief Reads one item into a `T` from the bytes that @p encoded owns.
      * @throws std::logic_error @p encoded is null
      */
@@ -2889,6 +2897,15 @@ public:
     {
         return decode_cycles(std::make_shared<Encoded const>(std::move(encoded)));
     }
+
+    /**
+     * @brief Does not compile: the first form of decode_cycles() moves the bytes into a new owner, so it takes an
+     * rvalue.
+     */
+    template <detail::lvalue_owning_range_of_bytes Encoded>
+    static result<owning<T>> decode_cycles(Encoded &&) =
+        CBOR_DELETE("cbor::structs::decode_cycles moves the bytes into a new owner: pass std::move(encoded), or "
+                    "pass a std::shared_ptr<T const>");
 
     /**
      * @brief Reads one item into a `T` from the bytes that @p encoded owns, and resolves its tags 28 and 29.

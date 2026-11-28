@@ -3,28 +3,30 @@
 #include <doctest/doctest.h>
 
 #include <cstdint>
+#include <span>
 #include <string_view>
+#include <utility>
 
 namespace c_string_input
 {
 
 template <class P>
-concept decodes = requires(P const p) { cbor::decode(p); };
+concept decodes = requires { cbor::decode(std::declval<P const &>()); };
 
 template <class P>
-concept decodes_cycles = requires(P const p) { cbor::decode_cycles(p); };
+concept decodes_cycles = requires { cbor::decode_cycles(std::declval<P const &>()); };
 
 template <class P>
-concept sizes = requires(P const p) { cbor::item_size(p); };
+concept sizes = requires { cbor::item_size(std::declval<P const &>()); };
 
 template <class P>
-concept writes_notation = requires(P const p) { cbor::diagnostic_notation(p); };
+concept writes_notation = requires { cbor::diagnostic_notation(std::declval<P const &>()); };
 
 template <class P>
-concept reads_path = requires(P const p) { cbor::at_path<"$.a", std::int64_t>(p); };
+concept reads_path = requires { cbor::at_path<"$.a", std::int64_t>(std::declval<P const &>()); };
 
 template <class P>
-concept reads_query = requires(P const p, cbor::path::query<std::int64_t> const &q) { cbor::at_path(p, q); };
+concept reads_query = requires(cbor::path::query<std::int64_t> const &q) { cbor::at_path(std::declval<P const &>(), q); };
 
 }
 
@@ -53,4 +55,30 @@ TEST_CASE("c string input: a function that takes encoded bytes does not take a c
     CHECK(reads_query<std::string_view>);
     CHECK_FALSE(reads_query<char const *>);
     CHECK_FALSE(reads_query<char *>);
+}
+
+// A char array of CBOR bytes is a NUL-terminated literal or a buffer whose length the caller knows. A read of all N
+// chars takes the NUL of a literal as one more byte, and a read up to the first NUL cuts the bytes where CBOR holds a
+// zero. So each function that takes encoded bytes takes no char array, and the caller states the length with
+// std::string_view(arr, N) or std::span. The std::span rows show that this form compiles.
+TEST_CASE("c string input: a function that takes encoded bytes does not take a char array")
+{
+    CHECK(decodes<std::span<char const, 4>>);
+    CHECK_FALSE(decodes<char[4]>);
+    CHECK_FALSE(decodes<char const[4]>);
+    CHECK(decodes_cycles<std::span<char const, 4>>);
+    CHECK_FALSE(decodes_cycles<char[4]>);
+    CHECK_FALSE(decodes_cycles<char const[4]>);
+    CHECK(sizes<std::span<char const, 4>>);
+    CHECK_FALSE(sizes<char[4]>);
+    CHECK_FALSE(sizes<char const[4]>);
+    CHECK(writes_notation<std::span<char const, 4>>);
+    CHECK_FALSE(writes_notation<char[4]>);
+    CHECK_FALSE(writes_notation<char const[4]>);
+    CHECK(reads_path<std::span<char const, 4>>);
+    CHECK_FALSE(reads_path<char[4]>);
+    CHECK_FALSE(reads_path<char const[4]>);
+    CHECK(reads_query<std::span<char const, 4>>);
+    CHECK_FALSE(reads_query<char[4]>);
+    CHECK_FALSE(reads_query<char const[4]>);
 }

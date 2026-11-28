@@ -53,6 +53,9 @@ for (auto const p : *points | std::views::drop(1) | std::views::take(1)) {
 }
 ```
 
+`CBOR_DEFINE_TYPE_MEMBERS` specializes `cbor::describe_members`, so it stands
+at global scope, outside every namespace, after the definition of the struct.
+
 Every call that can fail returns a `cbor::result`, which you read as a
 `std::expected`. A temporary result gives a number, a string, a string view,
 bytes or a `cbor::ref` directly; keep any other value in a variable.

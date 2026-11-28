@@ -183,10 +183,12 @@ result<std::size_t> item_size(Encoded &&encoded)
 }
 
 /**
- * @brief Does not compile: a `char const *` or `char *` gives no length, and the bytes of CBOR can hold a NUL.
+ * @brief Does not compile: a `char const *`, a `char *` and a `char` array give no length of the bytes of CBOR, which can hold a NUL.
  * @ingroup tools
  */
 template <detail::c_string P>
-result<std::size_t> item_size(P &&) = delete;
+result<std::size_t> item_size(P &&) =
+    CBOR_DELETE("cbor: a char pointer or a char array gives no length of the bytes of CBOR, "
+                "which can hold a NUL; pass std::string_view(arr, N) or a std::span of the bytes");
 
 }

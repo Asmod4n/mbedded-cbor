@@ -66,6 +66,11 @@
 #else
 #define CBOR_LIFETIMEBOUND
 #endif
+#if defined(__cpp_deleted_function) && __cplusplus > 202302L
+#define CBOR_DELETE(reason) delete (reason)
+#else
+#define CBOR_DELETE(reason) delete
+#endif
 #if defined(_MSC_VER)
 #define CBOR_NO_UNIQUE_ADDRESS [[msvc::no_unique_address]]
 #else
