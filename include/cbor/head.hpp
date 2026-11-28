@@ -312,9 +312,9 @@ class heads
     template <class T>
     CBOR_ALWAYS_INLINE static constexpr T subtract_argument_from_minus_one(std::uint64_t const argument)
     {
-        if constexpr (std::same_as<T, double>)
-            return -static_cast<double>(argument == std::numeric_limits<std::uint64_t>::max() ? argument
-                                                                                              : argument + 1);
+        if constexpr (std::floating_point<T>)
+            return -static_cast<T>(argument == std::numeric_limits<std::uint64_t>::max() ? argument
+                                                                                         : argument + 1);
         else
             return static_cast<T>(~static_cast<T>(argument));
     }

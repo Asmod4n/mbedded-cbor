@@ -534,6 +534,20 @@ class basic_generic
     };
 
     template <class U>
+    static constexpr bool reads_typed_array = requires {
+        typename U::value_type;
+        requires is_std_vector<U> || is_std_array<U> || is_std_deque<U>;
+        requires is_typed_array_element<typename U::value_type>;
+    };
+
+    template <class U>
+    static constexpr bool reads_byte_string = requires {
+        requires is_std_vector<U>;
+        requires std::same_as<typename U::value_type, std::uint8_t> ||
+                     std::same_as<typename U::value_type, std::byte>;
+    };
+
+    template <class U>
     static constexpr std::uint64_t tag_of_standard_type()
     {
         if constexpr (is_sys_time<U>)
@@ -880,6 +894,14 @@ class basic_generic
             return read_integer<U>(h, out);
         } else if constexpr (std::is_floating_point_v<U>) {
             static_assert(std::same_as<U, float> || std::same_as<U, double>, "cbor::structs reads and writes float and double only.");
+            if (h.major == major_type::unsigned_integer || h.major == major_type::negative_integer) {
+                auto const value = detail::heads::decoder<true>::integer_value<U>(
+                    h.major == major_type::negative_integer, h.argument);
+                if (!value) [[unlikely]]
+                    return std::unexpected(value.error());
+                out = *value;
+                return {};
+            }
             if (!head_accepted<U>(h)) [[unlikely]]
                 return std::unexpected(error::incorrect_type);
             if constexpr (std::same_as<U, double>) {
@@ -949,6 +971,24 @@ class basic_generic
                 return std::unexpected(bytes.error());
             out = std::as_bytes(std::span(*bytes));
             return {};
+        } else if constexpr (reads_typed_array<U>) {
+            if (h.major == major_type::tag) {
+                if (!standard_tag_accepted<U>(h.argument)) [[unlikely]]
+                    return std::unexpected(error::incorrect_type);
+                return read_tag_content(d, out, h);
+            }
+            if constexpr (reads_byte_string<U>) {
+                if (h.major == major_type::byte_string) {
+                    auto const bytes = d.decode_string(h.argument);
+                    if (!bytes) [[unlikely]]
+                        return std::unexpected(bytes.error());
+                    return read_typed_array_elements(std::span<char const>(*bytes), out);
+                }
+            }
+            if constexpr (is_std_array<U>)
+                return read_tuple(d, h, out);
+            else
+                return read_sequence(d, h, out);
         } else if constexpr (is_tagged_standard_type<U>) {
             if (!head_accepted<U>(h)) [[unlikely]]
                 return std::unexpected(error::incorrect_type);
@@ -964,14 +1004,7 @@ class basic_generic
                 return std::unexpected(error::incorrect_type);
             return read_generic(d, out.content);
         } else if constexpr (is_std_tuple<U> || is_std_array<U>) {
-            if (h.major != major_type::array || h.argument != std::tuple_size_v<U>) [[unlikely]]
-                return std::unexpected(error::incorrect_type);
-            std::expected<void, error> r;
-            [&]<std::size_t... I>(std::index_sequence<I...>) {
-                ((r = r.and_then([&] { return read_generic(d, std::get<I>(out)); })),
-                 ...);
-            }(std::make_index_sequence<std::tuple_size_v<U>>());
-            return r;
+            return read_tuple(d, h, out);
         } else if constexpr (is_multimap<U>) {
             if (h.major != major_type::map) [[unlikely]]
                 return std::unexpected(error::incorrect_type);
@@ -1047,54 +1080,73 @@ class basic_generic
                                  typename U::value_type;
                                  out.size();
                              }) {
-            using E = typename U::value_type;
-            detail::pfr::check_default_constructible<E>();
-            static_assert(
-                requires(E &&e) { out.insert(out.end(), std::move(e)); },
-                "cbor::structs decodes a container with insert(end(), value); this container has none.");
-            if (h.major != major_type::array) [[unlikely]]
-                return std::unexpected(error::incorrect_type);
-            if (auto const r =
-                    detail::validity::check_pending_items(h.major, h.info, h.argument, d.encoded.size());
-                !r) [[unlikely]]
-                return r;
-            out.clear();
-            if constexpr (requires { out.reserve(std::size_t{}); })
-                out.reserve(static_cast<std::size_t>(
-                    std::min<std::uint64_t>(h.argument, d.encoded.size() / min_encoded_size<E>())));
-            for (std::uint64_t i = 0; i < h.argument; ++i) {
-                if (!detail::validity::bytes_fit(min_encoded_size<E>(), d.encoded.size())) [[unlikely]]
-                    return std::unexpected(error::too_little_data);
-                constexpr bool keeps_addresses = is_std_vector<U> || is_std_deque<U> || is_std_list<U>;
-                if constexpr (reads_shared_values<D> && is_std_vector<U>)
-                    detail::validity::throw_logic_error_if(
-                        out.size() == out.capacity(),
-                        "cbor::structs::decode_cycles: a std::vector would move the elements that it read");
-                if constexpr (requires {
-                                  { out.emplace_back() } -> std::same_as<E &>;
-                                  requires !detail::pfr::uses_allocator_aggregate<E, decltype(out.get_allocator())>();
-                              }) {
-                    if (auto const r =
-                            read_in_place(d, keeps_addresses, [&] { return read_generic(d, out.emplace_back()); });
-                        !r) [[unlikely]]
-                        return r;
-                } else if constexpr (reads_shared_values<D> && keeps_addresses) {
-                    E &element = *out.insert(out.end(), detail::pfr::make_element<E>(out));
-                    if (auto const r = read_in_place(d, true, [&] { return read_generic(d, element); }); !r)
-                        [[unlikely]]
-                        return r;
-                } else {
-                    E element = detail::pfr::make_element<E>(out);
-                    if (auto const r = read_in_place(d, false, [&] { return read_generic(d, element); }); !r)
-                        [[unlikely]]
-                        return r;
-                    out.insert(out.end(), std::move(element));
-                }
-            }
-            return {};
+            return read_sequence(d, h, out);
         } else {
             return read_struct(d, h, out);
         }
+    }
+
+    template <class D, class U>
+    static std::expected<void, error> read_tuple(D &d, detail::heads::head const &h, U &out)
+    {
+        if (h.major != major_type::array || h.argument != std::tuple_size_v<U>) [[unlikely]]
+            return std::unexpected(error::incorrect_type);
+        std::expected<void, error> r;
+        [&]<std::size_t... I>(std::index_sequence<I...>) {
+            ((r = r.and_then([&] { return read_generic(d, std::get<I>(out)); })), ...);
+        }(std::make_index_sequence<std::tuple_size_v<U>>());
+        return r;
+    }
+
+    template <class D, class U>
+    static std::expected<void, error> read_sequence(D &d, detail::heads::head const &h, U &out)
+    {
+        using E = typename U::value_type;
+        detail::pfr::check_default_constructible<E>();
+        static_assert(
+            requires(E &&e) { out.insert(out.end(), std::move(e)); },
+            "cbor::structs decodes a container with insert(end(), value); this container has none.");
+        if (h.major != major_type::array) [[unlikely]]
+            return std::unexpected(error::incorrect_type);
+        if (auto const r =
+                detail::validity::check_pending_items(h.major, h.info, h.argument, d.encoded.size());
+            !r) [[unlikely]]
+            return r;
+        out.clear();
+        if constexpr (requires { out.reserve(std::size_t{}); })
+            out.reserve(static_cast<std::size_t>(
+                std::min<std::uint64_t>(h.argument, d.encoded.size() / min_encoded_size<E>())));
+        for (std::uint64_t i = 0; i < h.argument; ++i) {
+            if (!detail::validity::bytes_fit(min_encoded_size<E>(), d.encoded.size())) [[unlikely]]
+                return std::unexpected(error::too_little_data);
+            constexpr bool keeps_addresses = is_std_vector<U> || is_std_deque<U> || is_std_list<U>;
+            if constexpr (reads_shared_values<D> && is_std_vector<U>)
+                detail::validity::throw_logic_error_if(
+                    out.size() == out.capacity(),
+                    "cbor::structs::decode_cycles: a std::vector would move the elements that it read");
+            if constexpr (requires {
+                              { out.emplace_back() } -> std::same_as<E &>;
+                              requires !detail::pfr::uses_allocator_aggregate<
+                                  E, decltype(out.get_allocator())>();
+                          }) {
+                if (auto const r = read_in_place(d, keeps_addresses,
+                                                 [&] { return read_generic(d, out.emplace_back()); });
+                    !r) [[unlikely]]
+                    return r;
+            } else if constexpr (reads_shared_values<D> && keeps_addresses) {
+                E &element = *out.insert(out.end(), detail::pfr::make_element<E>(out));
+                if (auto const r = read_in_place(d, true, [&] { return read_generic(d, element); }); !r)
+                    [[unlikely]]
+                    return r;
+            } else {
+                E element = detail::pfr::make_element<E>(out);
+                if (auto const r = read_in_place(d, false, [&] { return read_generic(d, element); }); !r)
+                    [[unlikely]]
+                    return r;
+                out.insert(out.end(), std::move(element));
+            }
+        }
+        return {};
     }
 
     template <class D, bool zoned = false>
@@ -1465,7 +1517,6 @@ class basic_generic
             }
             return {};
         } else {
-            using E = typename U::value_type;
             auto const b = d.decode_head();
             if (!b) [[unlikely]]
                 return std::unexpected(b.error());
@@ -1478,19 +1529,25 @@ class basic_generic
             if (auto const r = detail::validity::check_typed_array(tag.argument, bytes->size()); !r)
                 [[unlikely]]
                 return r;
-            std::size_t const count = bytes->size() / sizeof(E);
-            if constexpr (is_std_array<U>) {
-                if (count != out.size()) [[unlikely]]
-                    return std::unexpected(error::incorrect_type);
-            } else {
-                out.resize(count);
-            }
-            std::span<char const> const elements(*bytes);
-            for (std::size_t i = 0; i < count; ++i)
-                out[i] = detail::reflection::read_typed_array_element<E>(
-                    elements.subspan(i * sizeof(E)).template first<sizeof(E)>());
-            return {};
+            return read_typed_array_elements(std::span<char const>(*bytes), out);
         }
+    }
+
+    template <class U>
+    static std::expected<void, error> read_typed_array_elements(std::span<char const> const elements, U &out)
+    {
+        using E = typename U::value_type;
+        std::size_t const count = elements.size() / sizeof(E);
+        if constexpr (is_std_array<U>) {
+            if (count != out.size()) [[unlikely]]
+                return std::unexpected(error::incorrect_type);
+        } else {
+            out.resize(count);
+        }
+        for (std::size_t i = 0; i < count; ++i)
+            out[i] = detail::reflection::read_typed_array_element<E>(
+                elements.subspan(i * sizeof(E)).template first<sizeof(E)>());
+        return {};
     }
 
     template <class U, std::size_t I>
@@ -1511,18 +1568,13 @@ class basic_generic
             return [&]<std::size_t... I>(std::index_sequence<I...>) {
                 return std::min({min_encoded_size<std::variant_alternative_t<I, U>>()...});
             }(std::make_index_sequence<std::variant_size_v<U>>());
-        } else if constexpr (is_tagged_standard_type<U>) {
+        } else if constexpr (is_tagged_standard_type<U> && !reads_typed_array<U>) {
             std::size_t tag_head = detail::heads::head_size(tag_of_standard_type<U>());
             if constexpr (is_sys_time<U>)
                 tag_head = std::min(tag_head, detail::heads::head_size(std::to_underlying(rfc8949::tag_number::standard_date_time_string)));
             else if constexpr (std::same_as<U, std::chrono::year_month_day>)
                 tag_head = std::min(tag_head, detail::heads::head_size(std::to_underlying(rfc8943::tag_number::full_date_string)));
-            if constexpr (is_typed_array<U> && is_std_array<U>) {
-                constexpr std::size_t content = std::tuple_size_v<U> * sizeof(typename U::value_type);
-                return tag_head + detail::heads::head_size(content) + content;
-            } else {
-                return tag_head + one_head;
-            }
+            return tag_head + one_head;
         } else if constexpr (is_tagged_item<U>) {
             return detail::heads::head_size(U::number) + min_encoded_size<std::remove_cvref_t<decltype(std::declval<U &>().content)>>();
         } else if constexpr (is_std_tuple<U> || is_std_array<U>) {
@@ -2619,19 +2671,21 @@ inline result<std::size_t> encode_cycles(Target &&out, T const &value)
  *
  * `T`, and each member of a struct in `T`, is one of the types in this table.
  * cbor::encode writes the item of the right column; it writes a struct only through its cbor::describe_members.
- * `decode` takes only that item, under its own tag.
+ * `decode` takes that item, under its own tag, and the other items that the table names for `decode`.
  *
  * | C++ type | CBOR item |
  * |---|---|
  * | `bool`, `std::nullptr_t`, `cbor::simple_value` | `true` or `false`, `null`, a simple value |
  * | an integer of 8 to 64 bits; `__int128` | an integer; a bignum (tag 2, 3) |
  * | an enum with a fixed underlying type | the integer |
- * | `float`, `double` | the shortest float that holds the value |
+ * | `float`, `double` | the shortest float that holds the value; `decode` also takes an integer that the type holds exactly, and gives `number_out_of_range` for another integer |
  * | `std::basic_string<char>`, `std::string_view` | a text string |
  * | `char[N]` | a text string of the chars before the first NUL, or of all N chars when none is NUL; `decode` gives `string_length_exceeded` for a text longer than N and fills the chars after the text with NUL |
  * | `char const *`, `char *` | a text string of the chars before the NUL, as `std::string_view` reads them; `null` for a null pointer; `decode` does not compile |
  * | `std::span<std::byte const>` | a byte string |
- * | `std::vector`, `std::array` of `std::byte`, an integer, `float`, `double` | an RFC 8746 typed array |
+ * | `std::vector`, `std::array` of `std::byte`, an integer, `float`, `double` | an RFC 8746 typed array; `decode` also takes an array of the numbers |
+ * | `std::vector<std::uint8_t>`, `std::vector<std::byte>` | an RFC 8746 typed array; `decode` also takes an array of the numbers and a byte string |
+ * | `std::deque` of `std::byte`, an integer, `float`, `double` | an array; `decode` also takes an RFC 8746 typed array |
  * | `std::set`, `std::flat_set` | tag 258 on an array |
  * | `std::chrono::sys_time<D>`, any period, an integral or floating rep | whole seconds: tag 1 on the integer; an integral rep of a millisecond to an attosecond: tag 1001 (RFC 9581) with the seconds and the fraction; a floating rep: tag 1 on the `double` when it is exact. `decode` also takes tag 0 where the C++ library has `std::chrono::parse`, tag 1001 and tag 100. A value that D cannot hold exactly gives `number_out_of_range` |
  * | `std::chrono::duration<R, P>` | tag 1002 (RFC 9581) with the seconds and the fraction |
@@ -2650,7 +2704,8 @@ inline result<std::size_t> encode_cycles(Target &&out, T const &value)
  * | a struct | a map; a struct in a struct is a map in a map |
  * | a struct that holds a `std::vector` of itself | a map whose arrays hold maps of the same form, at any depth |
  *
- * `decode` gives `incorrect_type` for another item: a `std::vector<int>` takes a typed array, not an array.
+ * `decode` gives `incorrect_type` for another item: a `std::string` takes a text string, not a byte string.
+ * `decode` reads each element of an array of numbers as cbor::item::get reads it, and gives the same error.
  * An enum with no fixed underlying type does not compile in `decode`.
  * A `long double` and a struct under `tagged_item` do not compile.
  *
@@ -2711,6 +2766,9 @@ public:
      * the item: from `std::make_unique`, from `std::make_shared`, or for a `U*` an object that the owner of the
      * cbor::ref keeps. A `U*` is valid while a copy of the cbor::ref lives. Each pointer gets its own object.
      * `decode` reads no tag 28 and no tag 29; cbor::structs::decode_cycles() reads them.
+     * A `float` or `double` takes an integer that it holds exactly.
+     * A `std::vector`, `std::array` or `std::deque` of a number takes an array of the numbers and an RFC 8746 typed
+     * array. A `std::vector<std::uint8_t>` or `std::vector<std::byte>` also takes a byte string.
      *
      * @code{.example}
      * message: {"name": "ann", "age": 30}

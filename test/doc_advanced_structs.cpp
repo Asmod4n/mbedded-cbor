@@ -177,8 +177,12 @@ TEST_CASE("doc advanced structs: the item of each type")
         cbor::encode<std::chrono::sys_seconds>(std::chrono::sys_seconds{std::chrono::seconds{1700000000}});
     CHECK_EQ(cbor::diagnostic_notation(*time), "1(1700000000)");
     CHECK_EQ(cbor::structs<float>::decode("\xfb\x3f\xb9\x99\x99\x99\x99\x99\x9a"s), std::unexpected(error::number_out_of_range));
-    CHECK_EQ(cbor::structs<std::vector<std::uint16_t>>::decode(encode_in_preferred_form(A(1, 2))), std::unexpected(error::incorrect_type));
-    CHECK_EQ((cbor::structs<std::array<double, 2>>::decode(encode_in_preferred_form(A(1.5, 2.5)))), std::unexpected(error::incorrect_type));
+    auto const vector = cbor::structs<std::vector<std::uint16_t>>::decode(encode_in_preferred_form(A(1, 2)));
+    REQUIRE(vector.has_value());
+    CHECK_EQ(**vector, std::vector<std::uint16_t>{1, 2});
+    auto const array = cbor::structs<std::array<double, 2>>::decode(encode_in_preferred_form(A(1.5, 2.5)));
+    REQUIRE(array.has_value());
+    CHECK_EQ(**array, std::array{1.5, 2.5});
 }
 
 // The section "Every type" says that encode throws for a date that does not exist. The value is a wrong use. No CBOR

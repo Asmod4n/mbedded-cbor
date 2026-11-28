@@ -149,8 +149,9 @@ TEST_CASE("doc reference structs: decode with an owner")
     REQUIRE(into.has_value());
     CHECK_EQ(**into, std::vector<std::string>{"a", "b"});
 
-    CHECK_EQ(cbor::structs<std::vector<int>>::decode(test::encode_in_preferred_form(test::A(1, 2))),
-             std::unexpected(cbor::error::incorrect_type));
+    auto const plain = cbor::structs<std::vector<int>>::decode(test::encode_in_preferred_form(test::A(1, 2)));
+    REQUIRE(plain.has_value());
+    CHECK_EQ(**plain, std::vector{1, 2});
 }
 
 // structs.hpp, the comment of decode: a missing key, bytes after the item, and an input that ends early.

@@ -830,14 +830,15 @@ public:
     }
 
     template <class T, class M>
-        requires(std::is_same_v<T, double> && std::numeric_limits<M>::is_integer && !std::numeric_limits<M>::is_signed)
+        requires(std::floating_point<T> && std::numeric_limits<M>::is_integer &&
+                 !std::numeric_limits<M>::is_signed)
     CBOR_ALWAYS_INLINE static constexpr std::expected<void, error> check_number_range(bool const negative,
                                                                                       M const magnitude)
     {
         if (negative && magnitude == std::numeric_limits<M>::max())
             return {};
         M const value = negative ? magnitude + 1 : magnitude;
-        if (std::bit_width(value) - std::countr_zero(value) > std::numeric_limits<double>::digits) [[unlikely]]
+        if (std::bit_width(value) - std::countr_zero(value) > std::numeric_limits<T>::digits) [[unlikely]]
             return std::unexpected(error::number_out_of_range);
         return {};
     }

@@ -780,14 +780,14 @@ struct large_elements {
     std::vector<std::array<std::uint64_t, 512>, bounded_allocator<std::array<std::uint64_t, 512>>> v;
 };
 
-// An array head of 2^20 elements before 1 MiB of input made decode reserve 2^20 elements of 4096 bytes, 4 GiB, and
-// std::bad_alloc escaped decode. The reserve is now at most what the remaining bytes hold. So the allocator that refuses
-// more than 2 MiB is not reached, and the read ends at the first element that is no array. A std::bad_alloc that does
-// happen inside decode reaches the caller.
+// An array head of 2^18 elements stands before 256 KiB of input. One element is at least 515 bytes: an array
+// head of 3 bytes and 512 integers of one byte. So the bytes left hold 509 elements, and the allocator that
+// refuses more than 2 MiB, 512 elements, is not reached. The read ends at the first element that is no array.
+// A std::bad_alloc that does happen inside decode reaches the caller.
 TEST_CASE("structs: decode reserves no more than the remaining bytes and lets std::bad_alloc through")
 {
-    std::string message = "\xa1\x61v\x9a\x00\x10\x00\x00"s;
-    message += std::string(std::size_t{1} << 20, '\xf6');
+    std::string message = "\xa1\x61v\x9a\x00\x04\x00\x00"s;
+    message += std::string(std::size_t{1} << 18, '\xf6');
     auto const r = cbor::structs<large_elements>::decode(std::move(message));
     REQUIRE_FALSE(r.has_value());
     CHECK_EQ(r.error(), error::incorrect_type);
@@ -799,10 +799,11 @@ TEST_CASE("structs: decode reserves no more than the remaining bytes and lets st
     CHECK_THROWS_AS(static_cast<void>(cbor::structs<large_elements>::decode(std::move(many))), std::bad_alloc);
 }
 
-// A count reserves as many elements as the bytes left can hold (RULES.md, owner 2026-11-16). An array head of 2^20
-// elements of std::array<std::uint64_t, 512> stands before 4 MiB of nulls. One element is at least 4101 bytes: the
-// typed array tag, the head of 4096 bytes and the bytes. So the bytes left can hold 1022 elements, and decode reserves
-// them. The allocator of the test refuses more than 512 elements, and the std::bad_alloc reaches the caller.
+// A count reserves as many elements as the bytes left can hold (RULES.md, owner 2026-11-16). An array head of
+// 2^20 elements of std::array<std::uint64_t, 512> stands before 4 MiB of nulls. One element is at least 515
+// bytes: an array head of 3 bytes and 512 integers of one byte. So the bytes left can hold 8144 elements, and
+// decode reserves them. The allocator of the test refuses more than 512 elements, and the std::bad_alloc
+// reaches the caller.
 TEST_CASE("structs: decode reserves the elements that the bytes left can hold")
 {
     constexpr std::size_t claimed = std::size_t{1} << 20;

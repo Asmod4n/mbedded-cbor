@@ -147,12 +147,16 @@ TEST_CASE("doc structs: input from other programs")
     CHECK_EQ(cbor::structs<std::string>::decode(cut.substr(0, cut.size() - 1)), std::unexpected(error::too_little_data));
 }
 
-// A user expected that a std::vector of a number type reads a plain array. The section "Types" and the table of the
-// section "Input from other programs" state that it reads only its typed array.
-TEST_CASE("doc structs: a vector of numbers reads only a typed array")
+// A user expected that a std::vector of a number type reads a plain array. The table of cbor::encode states
+// that decode takes an array of the numbers beside the typed array.
+TEST_CASE("doc structs: a vector and an array of numbers read a plain array")
 {
-    CHECK_EQ(cbor::structs<std::vector<int>>::decode(encode_in_preferred_form(A(1, 2))), std::unexpected(error::incorrect_type));
-    CHECK_EQ((cbor::structs<std::array<std::uint16_t, 2>>::decode(encode_in_preferred_form(A(1, 2)))), std::unexpected(error::incorrect_type));
+    auto const vector = cbor::structs<std::vector<int>>::decode(encode_in_preferred_form(A(1, 2)));
+    REQUIRE(vector.has_value());
+    CHECK_EQ(**vector, std::vector{1, 2});
+    auto const array = cbor::structs<std::array<std::uint16_t, 2>>::decode(encode_in_preferred_form(A(1, 2)));
+    REQUIRE(array.has_value());
+    CHECK_EQ(**array, std::array<std::uint16_t, 2>{1, 2});
 }
 
 } // namespace doc_structs
