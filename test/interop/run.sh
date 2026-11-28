@@ -1,8 +1,8 @@
 #!/bin/bash
 # Tests interop in both directions with the CBOR libraries that Debian packages, in the image mbedded-cbor-interop
 # (test/interop/Containerfile). The library writes the interop cases with its public writers, and each other library
-# decodes them. Each other library writes the value it decoded again with its own encoder, and the library reads
-# those bytes with cbor::decode. The library writes cycles with cbor::encode_cycles, cbor2 and CBOR::XS write
+# decodes them. Each writer of $writers writes the value it decoded again with its own encoder, and the library
+# reads those bytes with cbor::decode; jsoncons and CBOR::XS are not writers, their encoders write other values. The library writes cycles with cbor::encode_cycles, cbor2 and CBOR::XS write
 # cycles with tags 28 and 29, and cbor2, CBOR::XS and cbor::decode_cycles read all of them. The results stay in
 # $CBOR_BUILD_ROOT/<branch>/interop. Exits 1 when check.py reports a finding. Then runs the same JSONPath queries
 # over the same documents in the library and in jsoncons::jsonpath, and exits 1 on a difference.
@@ -21,6 +21,7 @@ podman run --rm --network none -e commit="$commit" -v "$src":/src:ro -v "$out":/
 	i=/src/test/interop
 	flags="-O1 -Wall -Wextra -Werror -I/src/include"
 	libraries="tinycbor libcbor jsoncons nlohmann cbor2 cbor_xs"
+	writers="tinycbor libcbor nlohmann cbor2"
 	g++-16 -std=c++26 -freflection $flags $i/write.cpp -o /out/write &&
 	g++-16 -std=c++26 -freflection $flags $i/read.cpp -o /out/read &&
 	g++-16 -std=c++23 $flags $i/tinycbor.cpp -o /out/tinycbor -ltinycbor &&
@@ -33,13 +34,15 @@ podman run --rm --network none -e commit="$commit" -v "$src":/src:ro -v "$out":/
 	python3 -I $i/cbor2_dump.py cycles-write >>/out/cycles.tsv &&
 	perl $i/cbor_xs_dump.pl cycles-write >>/out/cycles.tsv || exit 1
 	for d in tinycbor libcbor jsoncons nlohmann; do
-		/out/$d </out/cases.tsv >/out/$d.tsv && /out/$d reencode </out/cases.tsv >/out/${d}_others.tsv || exit 1
+		/out/$d </out/cases.tsv >/out/$d.tsv || exit 1
+	done
+	for d in tinycbor libcbor nlohmann; do
+		/out/$d reencode </out/cases.tsv >/out/${d}_others.tsv || exit 1
 	done
 	python3 -I $i/cbor2_dump.py </out/cases.tsv >/out/cbor2.tsv &&
 	python3 -I $i/cbor2_dump.py reencode </out/cases.tsv >/out/cbor2_others.tsv &&
-	perl $i/cbor_xs_dump.pl </out/cases.tsv >/out/cbor_xs.tsv &&
-	perl $i/cbor_xs_dump.pl reencode </out/cases.tsv >/out/cbor_xs_others.tsv || exit 1
-	for d in $libraries; do
+	perl $i/cbor_xs_dump.pl </out/cases.tsv >/out/cbor_xs.tsv || exit 1
+	for d in $writers; do
 		/out/read others </out/${d}_others.tsv >/out/${d}_read.tsv &&
 		cut -f1,3 /out/${d}_others.tsv | sed "s/\t/\t-\t/; s/$/\t-/" | /out/tinycbor >/out/${d}_witness.tsv || exit 1
 	done
@@ -51,7 +54,7 @@ podman run --rm --network none -e commit="$commit" -v "$src":/src:ro -v "$out":/
 		printf "%s\t%s %s\n" ${p%%:*} ${p#*:} "$(dpkg-query -W -f "\${Version}" ${p#*:})"
 	done >/out/versions.tsv
 	printf "mbedded-cbor\tcommit %s\n" "$commit" >>/out/versions.tsv
-	cd /out && python3 -I $i/check.py /out $libraries
+	cd /out && python3 -I $i/check.py /out ${libraries// /,} ${writers// /,}
 	decoders=$?
 	/out/jsonpath
 	paths=$?

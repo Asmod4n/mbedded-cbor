@@ -13,7 +13,8 @@
 # 3. Cycles: cbor2, CBOR::XS and cbor::decode_cycles read every line of cycles.tsv, and the graph of each is
 #    compared with the expected graph. A tag 29 to a value whose read ended is value sharing, which the library does
 #    not read by design: cbor::decode_cycles gives sharedref_not_cyclic for it.
-# usage: check.py <directory of run.sh> <library>...
+#    Part 2 takes only the writers that run.sh names: an encoder that writes another value is not a source of input.
+# usage: check.py <directory of run.sh> <readers, separated by commas> <writers, separated by commas>
 import collections
 import os
 import re
@@ -23,7 +24,8 @@ shown_characters = 160
 shown_bytes = 600
 
 out = sys.argv[1]
-libraries = sys.argv[2:]
+libraries = sys.argv[2].split(",")
+writers = sys.argv[3].split(",")
 
 
 def rows(name):
@@ -193,7 +195,7 @@ for d, items in limits.items():
 shown_examples = 3
 faults = collections.defaultdict(list)
 lines.append("part 2: %s (%s) reads what others write" % (ours, version(ours)))
-for library in libraries:
+for library in writers:
     read = {name: (source, written) for name, source, written in rows(library + "_read.tsv")}
     held = {name: want if cases[name][2] != "-" else got for name, got, want in rows(library + ".tsv")}
     witness = {name: got for name, got, _ in rows(library + "_witness.tsv")}
