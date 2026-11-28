@@ -369,7 +369,7 @@ class basic_generic
     template <class R>
     static constexpr bool holds_pointer = any_reached<[]<class V>() { return is_object_pointer<V>; }, R>();
 
-    struct slot {
+    struct mark {
         void *object;
         void const *type;
         bool complete;
@@ -381,7 +381,7 @@ class basic_generic
 
     struct shared_values {
         kept_objects &kept;
-        std::vector<slot> slots;
+        std::vector<mark> marks;
         bool in_place;
     };
 
@@ -391,7 +391,7 @@ class basic_generic
     };
 
     template <class D>
-    static constexpr bool reads_shared_values = requires(D &d) { d.objects.slots; };
+    static constexpr bool reads_shared_values = requires(D &d) { d.objects.marks; };
 
     template <class R, class U>
     static constexpr bool tracked = any_reached<[]<class V>() {
@@ -736,6 +736,21 @@ class basic_generic
             return std::unexpected(error::incorrect_type);
         } else {
             using A = std::variant_alternative_t<I, U>;
+            if constexpr ((detail::integer<A> && !detail::reflection::is_wide_integer<A>) ||
+                          std::same_as<A, float> || std::same_as<A, double>) {
+                if (detail::heads::is_bignum(h.major, h.argument)) {
+                    std::string_view const before = d.encoded;
+                    auto const value = d.template decode_value<A>(h);
+                    if (value) {
+                        out.template emplace<I>(*value);
+                        return {};
+                    }
+                    if (value.error() != error::number_out_of_range) [[unlikely]]
+                        return std::unexpected(value.error());
+                    d.encoded = before;
+                    return read_variant<U, I + 1>(d, h, out);
+                }
+            }
             if (head_accepted<A>(h))
                 return read_generic_value(d, h, out.template emplace<I>());
             return read_variant<U, I + 1>(d, h, out);
@@ -807,11 +822,11 @@ class basic_generic
         if constexpr (is_object_pointer<U>) {
             return read_target(d, out, [&](pointee_t<U> &target) { return read_shareable(d, target); });
         } else {
-            std::size_t const index = d.objects.slots.size();
-            d.objects.slots.push_back(
+            std::size_t const index = d.objects.marks.size();
+            d.objects.marks.push_back(
                 {d.objects.in_place ? static_cast<void *>(std::addressof(out)) : nullptr, &class_id<U>, false});
             auto const r = read_generic(d, out);
-            d.objects.slots[index].complete = true;
+            d.objects.marks[index].complete = true;
             return r;
         }
     }
@@ -829,10 +844,10 @@ class basic_generic
                     detail::validity::check_tag_content(std::to_underlying(rfc8949::tag_number::sharedref), h->major);
                 !c) [[unlikely]]
                 return std::unexpected(c.error());
-            auto const index = detail::value_sharing::check_sharedref_index(h->argument, d.objects.slots.size());
+            auto const index = detail::value_sharing::check_sharedref_index(h->argument, d.objects.marks.size());
             if (!index) [[unlikely]]
                 return std::unexpected(index.error());
-            slot const &named = d.objects.slots[std::to_underlying(*index)];
+            mark const &named = d.objects.marks[std::to_underlying(*index)];
             if ((is_smart_pointer<U> && !is_shared_ptr<U>) || named.object == nullptr ||
                 named.type != &class_id<pointee_t<U>>) [[unlikely]]
                 return std::unexpected(error::incorrect_type);
@@ -864,7 +879,7 @@ class basic_generic
                         return std::unexpected(t.error());
                 } else if (h->major == major_type::tag &&
                            h->argument == std::to_underlying(rfc8949::tag_number::shareable)) {
-                    d.objects.slots.push_back({nullptr, nullptr, true});
+                    d.objects.marks.push_back({nullptr, nullptr, true});
                 }
             }
         }
@@ -1641,7 +1656,7 @@ class basic_generic
                     if constexpr (reads_shared_values<D>)
                         if (key.major == major_type::tag &&
                             key.argument == std::to_underlying(rfc8949::tag_number::shareable))
-                            d.objects.slots.push_back({nullptr, nullptr, true});
+                            d.objects.marks.push_back({nullptr, nullptr, true});
                     for (std::uint64_t i = 0; i < items; ++i)
                         if (auto const e = skip_value(d); !e) [[unlikely]]
                             return e;
@@ -2680,7 +2695,7 @@ inline result<std::size_t> encode_cycles(Target &&out, T const &value)
  * | `cbor::tagged_item<N, E>` | tag N on the item of E |
  * | `U*` with U not `char`, `std::unique_ptr<U>`, `std::shared_ptr<U>` | `null` when empty, else the item of U |
  * | a struct | a map; a struct in a struct is a map in a map |
- * | a struct that holds a `std::vector` of itself | a map whose arrays hold maps of the same form, at any depth |
+ * | a struct that holds a `std::vector` of itself | a map whose arrays hold maps of the same form, to the depth that the stack of the thread holds; a deeper item gives `nesting_depth_exceeded` |
  *
  * `decode` gives `incorrect_type` for another item: a `std::string` takes a text string, not a byte string.
  * `decode` reads each element of an array of numbers as cbor::item::get reads it, and gives the same error.
@@ -2794,6 +2809,15 @@ public:
                     "std::shared_ptr<T const>");
 
     /**
+     * @brief Does not compile: the owner of the bytes is a `std::shared_ptr<T const>`, because a change of a `T` that
+     * is not const can free the bytes that the result reads.
+     */
+    template <owning_range_of_bytes Encoded>
+    static result<ref<T>> decode(std::shared_ptr<Encoded> encoded) =
+        CBOR_DELETE("cbor::structs::decode takes a std::shared_ptr<T const>: a change of a T that is not const "
+                    "can free the bytes that the result reads");
+
+    /**
      * @brief Reads one item into a `T` from the bytes that @p encoded owns.
      * @throws std::logic_error @p encoded is null
      */
@@ -2887,6 +2911,15 @@ public:
     static result<owning<T>> decode_cycles(Encoded &&) =
         CBOR_DELETE("cbor::structs::decode_cycles moves the bytes into a new owner: pass std::move(encoded), or "
                     "pass a std::shared_ptr<T const>");
+
+    /**
+     * @brief Does not compile: the owner of the bytes is a `std::shared_ptr<T const>`, because a change of a `T` that
+     * is not const can free the bytes that the result reads.
+     */
+    template <owning_range_of_bytes Encoded>
+    static result<owning<T>> decode_cycles(std::shared_ptr<Encoded> encoded) =
+        CBOR_DELETE("cbor::structs::decode_cycles takes a std::shared_ptr<T const>: a change of a T that is not const "
+                    "can free the bytes that the result reads");
 
     /**
      * @brief Reads one item into a `T` from the bytes that @p encoded owns, and resolves its tags 28 and 29.

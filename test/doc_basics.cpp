@@ -112,24 +112,20 @@ TEST_CASE("doc basics: std::string as the type copies the text")
 TEST_CASE("doc basics: results that point into the bytes")
 {
     std::string bytes = encode_in_preferred_form(M("name"s, "ann"s));
-    std::string_view text;
-    std::string copy;
     std::optional<cbor::result<cbor::ref<std::string_view>>> kept;
     {
         auto const owner = std::make_shared<std::string const>(std::move(bytes));
         auto const name = cbor::at_path<"$.name", std::string_view>(owner);
         REQUIRE(name.has_value());
-        if (name) {
-            text = **name;
-            copy = std::string{text};
-            CHECK(*name == "ann");
-        }
+        CHECK(*name == "ann");
         kept = name;
+        CHECK_EQ((***kept).data(), (**name).data());
     }
+    REQUIRE(kept.has_value());
+    std::string_view const text = ***kept;
+    std::string const copy{text};
     CHECK_EQ(text, "ann"sv);
     CHECK_EQ(copy, "ann");
-    CHECK_EQ(***kept, "ann"sv);
-    CHECK_EQ((***kept).data(), text.data());
     CHECK_FALSE(([]<class R>(R &&) { return requires(R &&r) { *std::forward<R>(r); }; }(std::move(**kept))));
 }
 

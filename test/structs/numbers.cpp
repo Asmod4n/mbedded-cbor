@@ -53,56 +53,6 @@ struct measure {
 };
 
 } // namespace
-// A float member reads a float of any width whose value float holds exactly, as an integer member reads an
-// integer that it holds. 1.5 written in eight bytes is such a value; 0.1 in eight bytes is not.
-TEST_CASE("numbers: a float member reads a double that float holds exactly, and else gives number_out_of_range")
-{
-    auto const exact = cbor::structs<measure>::decode(bytes_of(R"({"value": 0, "rough": 1.5_3})"));
-    REQUIRE(exact.has_value());
-    CHECK_EQ((*exact)->rough, 1.5f);
-    auto const inexact = cbor::structs<measure>::decode(bytes_of(R"({"value": 0, "rough": 0.1_3})"));
-    REQUIRE_FALSE(inexact.has_value());
-    CHECK_EQ(inexact.error(), error::number_out_of_range);
-}
-
-// A variant reads the first alternative that takes the value, in the order of the alternatives. A double takes an
-// integer that it holds exactly, so a variant whose first alternative is a text reads 21 into its double. A float
-// does not take 0.1 in eight bytes, so the double after it takes that value.
-TEST_CASE("numbers: a variant reads the first alternative that takes the value")
-{
-    auto const whole = cbor::structs<std::variant<std::string, double>>::decode(bytes_of("21"));
-    REQUIRE(whole.has_value());
-    REQUIRE(std::holds_alternative<double>(**whole));
-    CHECK_EQ(std::get<double>(**whole), 21.0);
-    auto const first = cbor::structs<std::variant<int, double>>::decode(bytes_of("21"));
-    REQUIRE(first.has_value());
-    CHECK_EQ(std::get<int>(**first), 21);
-    auto const narrow = cbor::structs<std::variant<float, double>>::decode(bytes_of("1.5_3"));
-    REQUIRE(narrow.has_value());
-    CHECK_EQ(std::get<float>(**narrow), 1.5f);
-    auto const wide = cbor::structs<std::variant<float, double>>::decode(bytes_of("0.1_3"));
-    REQUIRE(wide.has_value());
-    CHECK_EQ(std::get<double>(**wide), 0.1);
-    auto const large = cbor::structs<std::variant<float, double>>::decode(bytes_of("16777217"));
-    REQUIRE(large.has_value());
-    CHECK_EQ(std::get<double>(**large), 16777217.0);
-}
-
-// A bignum is an integer (RFC 8949 3.4.3), so an integer member reads it as item::get reads it: the value where the
-// member holds it, and else the error of item::get.
-TEST_CASE("numbers: an integer member reads a bignum as item::get reads it")
-{
-    auto const large = cbor::structs<std::int64_t>::decode(bytes_of("2(h'010000000000000000')"));
-    REQUIRE_FALSE(large.has_value());
-    CHECK_EQ(large.error(), error_of_get<std::int64_t>("2(h'010000000000000000')"));
-    CHECK_EQ(large.error(), error::number_out_of_range);
-    auto const small = cbor::structs<std::int64_t>::decode(bytes_of("3(h'ff')"));
-    REQUIRE(small.has_value());
-    auto const tree = cbor::decode(bytes_of("3(h'ff')"));
-    REQUIRE(tree.has_value());
-    CHECK_EQ(**small, (*tree)->get<std::int64_t>());
-    CHECK_EQ(**small, -256);
-}
 
 } // namespace structs_numbers
 
@@ -280,6 +230,25 @@ TEST_CASE("numbers: an integer member reads a bignum as item::get reads it")
     REQUIRE(tree.has_value());
     CHECK_EQ(**small, (*tree)->get<std::int64_t>());
     CHECK_EQ(**small, -256);
+}
+
+// A variant reads the first alternative that takes the value. An alternative of an integer type takes a bignum as an
+// integer member takes it, through the check of item::get: the alternative that holds the value takes it, and an
+// alternative that does not hold it passes the value to the next one.
+TEST_CASE("numbers: a variant alternative of an integer type reads a bignum as item::get reads it")
+{
+    auto const small = cbor::structs<std::variant<std::int64_t, std::string>>::decode(bytes_of("3(h'ff')"));
+    REQUIRE(small.has_value());
+    auto const tree = cbor::decode(bytes_of("3(h'ff')"));
+    REQUIRE(tree.has_value());
+    CHECK_EQ(std::get<std::int64_t>(**small), (*tree)->get<std::int64_t>());
+    CHECK_EQ(std::get<std::int64_t>(**small), -256);
+    auto const next = cbor::structs<std::variant<std::int8_t, double>>::decode(bytes_of("2(h'0100')"));
+    REQUIRE(next.has_value());
+    CHECK_EQ(std::get<double>(**next), 256.0);
+    auto const none = cbor::structs<std::variant<std::int8_t, std::string>>::decode(bytes_of("2(h'0100')"));
+    REQUIRE_FALSE(none.has_value());
+    CHECK_EQ(none.error(), error::incorrect_type);
 }
 
 } // namespace structs_numbers

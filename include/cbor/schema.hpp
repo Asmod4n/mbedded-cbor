@@ -3987,6 +3987,9 @@ consteval std::size_t detail::reflection::member_offset()
 /**
  * @brief Writes a `T` as one Packed CBOR message (`wire`), and reads the message in place or into a `T`.
  *
+ * A `char[N]` member stands at a fixed offset, so cbor::schema writes it as a text of all N bytes.
+ * cbor::encode() writes the same member as the text before its first NUL.
+ *
  * @snippet doc_reference_schema.cpp schema group
  * @see cbor::schema::encode()
  * @see cbor::schema::adopt()
@@ -4819,6 +4822,15 @@ public:
     }
 
     /**
+     * @brief Does not compile: cbor::schema::adopt() moves the bytes into a new owner, so it takes an rvalue.
+     */
+    template <detail::lvalue_owning_range_of_bytes Encoded>
+        requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>())
+    static result<accessor<T, true>> adopt(Encoded &&) =
+        CBOR_DELETE("cbor::schema::adopt moves the bytes into a new owner: pass std::move(encoded), or pass a "
+                    "std::shared_ptr<T const>");
+
+    /**
      * @brief Opens the message that @p encoded owns, in place.
      */
     template <owning_range_of_bytes Encoded>
@@ -4941,6 +4953,15 @@ public:
     }
 
     /**
+     * @brief Does not compile: cbor::schema::decode() moves the bytes into a new owner, so it takes an rvalue.
+     */
+    template <detail::lvalue_owning_range_of_bytes Encoded>
+        requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>())
+    static result<ref<T>> decode(Encoded &&) =
+        CBOR_DELETE("cbor::schema::decode moves the bytes into a new owner: pass std::move(encoded), or pass a "
+                    "std::shared_ptr<T const>");
+
+    /**
      * @brief Reads the whole message that @p encoded owns into a `T`.
      */
     template <owning_range_of_bytes Encoded>
@@ -5045,6 +5066,16 @@ public:
     }
 
     /**
+     * @brief Does not compile: cbor::schema::unverified_adopt() moves the bytes into a new owner, so it takes an
+     * rvalue.
+     */
+    template <detail::lvalue_owning_range_of_bytes Encoded>
+        requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>())
+    static result<accessor<T, false>> unverified_adopt(Encoded &&) =
+        CBOR_DELETE("cbor::schema::unverified_adopt moves the bytes into a new owner: pass std::move(encoded), or "
+                    "pass a std::shared_ptr<T const>");
+
+    /**
      * @brief Opens the message that @p encoded owns, and does not check its data.
      */
     template <owning_range_of_bytes Encoded>
@@ -5123,6 +5154,16 @@ public:
     {
         return result<ref<T>>(decode_with_owner<false, detail::description_place::inside>(std::move(encoded)));
     }
+
+    /**
+     * @brief Does not compile: cbor::schema::unverified_decode() moves the bytes into a new owner, so it takes an
+     * rvalue.
+     */
+    template <detail::lvalue_owning_range_of_bytes Encoded>
+        requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>())
+    static result<ref<T>> unverified_decode(Encoded &&) =
+        CBOR_DELETE("cbor::schema::unverified_decode moves the bytes into a new owner: pass std::move(encoded), or "
+                    "pass a std::shared_ptr<T const>");
 
     /**
      * @brief Reads the message that @p encoded owns into a `T`, and does not check its data.

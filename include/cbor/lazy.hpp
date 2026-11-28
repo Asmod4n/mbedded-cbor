@@ -551,6 +551,8 @@ public:
      * Each element of the view is a `cbor::result<lazy>`.
      * The call reads only the head.
      * The view reads one element at each step.
+     * The end of the view is `std::default_sentinel_t`, a sentinel, so the view is not a common range.
+     * `std::views::common` gives a common range of it.
      *
      * @code{.example}
      * message: [1, 2, 3]
@@ -575,6 +577,8 @@ public:
      *
      * Each element of the view is a `cbor::result<std::pair<lazy, lazy>>`: the key in `first`, the value in `second`.
      * A key that occurs twice occurs twice in the view.
+     * The end of the view is `std::default_sentinel_t`, a sentinel, so the view is not a common range.
+     * `std::views::common` gives a common range of it.
      *
      * @code{.example}
      * message: {"a": 1, "b": 2}

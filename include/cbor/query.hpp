@@ -140,6 +140,17 @@ template <fixed_string Path, class T, owning_range_of_bytes Encoded>
 result<ref<T>> at_path(Encoded &&encoded);
 
 /**
+ * @brief Does not compile: the form of cbor::at_path() that owns the bytes moves them into a new owner, so it takes an
+ * rvalue.
+ * @ingroup path
+ */
+template <fixed_string Path, class T, detail::lvalue_owning_range_of_bytes Encoded>
+    requires(is_singular_query_v<Path> && view_result<T>)
+result<ref<T>> at_path(Encoded &&) =
+    CBOR_DELETE("cbor::at_path moves the bytes into a new owner: pass std::move(encoded), or pass a "
+                "std::shared_ptr<T const>");
+
+/**
  * @brief Copies the text or the bytes at a path out of `encoded`.
  * @ingroup path
  */
@@ -1333,6 +1344,17 @@ result<typename path::query<T>::result_type> at_path(Encoded &&encoded, path::qu
 {
     return at_path(std::make_shared<Encoded const>(std::move(encoded)), e);
 }
+
+/**
+ * @brief Does not compile: the form of cbor::at_path() that owns the bytes moves them into a new owner, so it takes an
+ * rvalue.
+ * @ingroup path
+ */
+template <class T, detail::lvalue_owning_range_of_bytes Encoded>
+    requires(view_result<T> || std::is_same_v<T, lazy> || std::is_same_v<T, nodelist>)
+result<typename path::query<T>::result_type> at_path(Encoded &&, path::query<T> const &) =
+    CBOR_DELETE("cbor::at_path moves the bytes into a new owner: pass std::move(encoded), or pass a "
+                "std::shared_ptr<T const>");
 
 template <fixed_string Path>
 class is_valid_path

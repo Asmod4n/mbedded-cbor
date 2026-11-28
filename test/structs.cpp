@@ -333,6 +333,26 @@ TEST_CASE("structs: decode of an lvalue owner of bytes does not compile")
     CHECK_FALSE(structs_decodes_cycles<std::string const &>);
 }
 
+template <class Owner>
+constexpr bool structs_decodes_owner = requires(Owner const &owner) { cbor::structs<int>::decode(owner); };
+
+template <class Owner>
+constexpr bool structs_decodes_cycles_owner =
+    requires(Owner const &owner) { cbor::structs<int>::decode_cycles(owner); };
+
+// A view in the result reads the bytes of the owner. A std::shared_ptr<std::string> lets the caller grow the string,
+// which can free those bytes, so decode takes the owner as std::shared_ptr<T const> and refuses the other form. The
+// const rows show that the form the caller writes instead compiles.
+TEST_CASE("structs: decode of an owner of bytes that are not const does not compile")
+{
+    CHECK(structs_decodes_owner<std::shared_ptr<std::string const>>);
+    CHECK(structs_decodes_owner<std::shared_ptr<std::vector<char> const>>);
+    CHECK_FALSE(structs_decodes_owner<std::shared_ptr<std::string>>);
+    CHECK_FALSE(structs_decodes_owner<std::shared_ptr<std::vector<char>>>);
+    CHECK(structs_decodes_cycles_owner<std::shared_ptr<std::string const>>);
+    CHECK_FALSE(structs_decodes_cycles_owner<std::shared_ptr<std::string>>);
+}
+
 // CTAP 2.1 6.2.2: a nested struct under an integer key, text keys inside it, and an absent optional user.
 TEST_CASE("structs: a CTAP2 getAssertion response")
 {

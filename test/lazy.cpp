@@ -699,6 +699,29 @@ TEST_CASE("lazy: entries and elements model the standard concepts they claim")
     CHECK((std::ranges::borrowed_range<cbor::lazy_elements>));
     CHECK((!std::ranges::bidirectional_range<cbor::lazy_entries>));
     CHECK((!std::ranges::common_range<cbor::lazy_elements>));
+    CHECK((!std::ranges::common_range<cbor::lazy_entries>));
+}
+
+// The end of entries and elements is a sentinel, so a range-for and the std::ranges algorithms take them as they are.
+// Code that needs one type for begin and end, such as the constructor of std::vector from two iterators, takes them
+// through std::views::common, as the standard library gives it for any view whose end is a sentinel.
+TEST_CASE("lazy: std::views::common gives a common range of entries and elements")
+{
+    auto const elements = lazy_of_edn("[1, 2, 3]").elements();
+    REQUIRE(elements.has_value());
+    auto const common_elements = *elements | std::views::common;
+    CHECK((std::ranges::common_range<decltype(common_elements)>));
+    std::vector<cbor::result<cbor::lazy>> const values(common_elements.begin(), common_elements.end());
+    REQUIRE_EQ(values.size(), 3u);
+    CHECK_EQ(values[2]->get<int>(), 3);
+    auto const entries = lazy_of_edn(R"({"a": 1})").entries();
+    REQUIRE(entries.has_value());
+    auto const common_entries = *entries | std::views::common;
+    CHECK((std::ranges::common_range<decltype(common_entries)>));
+    std::vector<cbor::result<std::pair<cbor::lazy, cbor::lazy>>> const pairs(common_entries.begin(),
+                                                                            common_entries.end());
+    REQUIRE_EQ(pairs.size(), 1u);
+    CHECK_EQ(pairs[0]->second.get<int>(), 1);
 }
 
 namespace
@@ -1835,11 +1858,9 @@ std::string long_text()
     return "\x78\x64"s + std::string(100, 'a');
 }
 
-char const *text_data(cbor::lazy const &l)
+cbor::ref<std::string_view> text_data(cbor::lazy const &l)
 {
-    auto const text = l.get<std::string_view>();
-    std::string_view const view = **text;
-    return view.data();
+    return *l.get<std::string_view>();
 }
 
 } // namespace two_forms
@@ -1851,7 +1872,8 @@ TEST_CASE("lazy::copy: an lvalue std::string is copied")
     std::string const bytes = two_forms::long_text();
     auto const l = test::make_lazy_from_copy(bytes);
     REQUIRE(l.has_value());
-    CHECK_NE(two_forms::text_data(*l), std::span(bytes).subspan(2).data());
+    auto const text = two_forms::text_data(*l);
+    CHECK_NE((*text).data(), std::span(bytes).subspan(2).data());
     CHECK_EQ(bytes, two_forms::long_text());
 }
 
@@ -1862,7 +1884,8 @@ TEST_CASE("lazy::copy: an rvalue std::string is moved")
     std::span<char const> const data(bytes);
     auto const l = cbor::lazy::adopt(std::move(bytes));
     REQUIRE(l.has_value());
-    CHECK_EQ(two_forms::text_data(*l), data.subspan(2).data());
+    auto const text = two_forms::text_data(*l);
+    CHECK_EQ((*text).data(), data.subspan(2).data());
 }
 
 // view copies nothing and keeps the owner alive after the caller drops it.
@@ -1872,11 +1895,12 @@ TEST_CASE("lazy::view: the lazy reads the bytes of the owner and keeps it")
     std::span<char const> const data(*owner);
     auto const l = cbor::lazy::view(owner);
     REQUIRE(l.has_value());
-    CHECK_EQ(two_forms::text_data(*l), data.subspan(2).data());
+    auto const text = two_forms::text_data(*l);
+    CHECK_EQ((*text).data(), data.subspan(2).data());
     CHECK_GT(owner.use_count(), 1);
     owner.reset();
-    auto const text = l->get<std::string_view>();
-    CHECK_EQ((**text).size(), 100u);
+    auto const again = l->get<std::string_view>();
+    CHECK_EQ((**again).size(), 100u);
 }
 
 // The typed read of a path has the same two forms for a type that views the bytes.
@@ -1895,6 +1919,31 @@ TEST_CASE("at_path: the copy form and the view form of a text")
     auto const taken = cbor::at_path<"$[0]", std::string_view>(std::move(moved));
     REQUIRE(taken.has_value());
     CHECK_EQ((**taken).data(), data.subspan(3).data());
+}
+
+template <class Encoded>
+constexpr bool path_views = requires(Encoded &&encoded) {
+    cbor::at_path<"$[0]", std::string_view>(std::forward<Encoded>(encoded));
+};
+
+template <class Encoded>
+constexpr bool query_views = requires(Encoded &&encoded, cbor::path::query<std::string_view> const &q) {
+    cbor::at_path(std::forward<Encoded>(encoded), q);
+};
+
+// The form of at_path that gives a view and takes no owner moves the bytes into the owner of the result. A string that
+// the caller still names would be copied or left behind, so an lvalue does not compile, and the caller writes
+// std::move. The rvalue rows show that the moved form compiles.
+TEST_CASE("at_path: the form that moves the bytes does not take an lvalue")
+{
+    CHECK(path_views<std::string>);
+    CHECK(path_views<std::vector<char>>);
+    CHECK_FALSE(path_views<std::string &>);
+    CHECK_FALSE(path_views<std::string const &>);
+    CHECK_FALSE(path_views<std::vector<char> &>);
+    CHECK(query_views<std::string>);
+    CHECK_FALSE(query_views<std::string &>);
+    CHECK_FALSE(query_views<std::string const &>);
 }
 
 // RFC 8949 3: each data item has at least its initial byte. A step into an array or a map is too_little_data when its

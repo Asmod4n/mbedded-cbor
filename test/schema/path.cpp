@@ -285,3 +285,27 @@ TEST_CASE("decode and path: an rvalue string is moved, everything else is copied
     CHECK_EQ(form<login>::decode(std::string()), std::unexpected(error::too_little_data));
     CHECK_EQ(form<login>::adopt(std::string()), std::unexpected(error::too_little_data));
 }
+
+// The one-argument forms move the bytes into the owner of the result. A string that the caller still names would be
+// copied or left behind, so an lvalue does not compile, and the caller writes std::move. The rvalue rows show that the
+// moved form compiles.
+TEST_CASE("decode and path: the forms that move the bytes do not take an lvalue")
+{
+    std::string lvalue = encode_with_schema(login{7, true, "n"});
+    auto const decodes = []<class S>(S &&) { return requires(S &&s) { form<login>::decode(std::forward<S>(s)); }; };
+    auto const opens = []<class S>(S &&) { return requires(S &&s) { form<login>::adopt(std::forward<S>(s)); }; };
+    auto const decodes_unverified = []<class S>(S &&) {
+        return requires(S &&s) { form<login>::unverified_decode(std::forward<S>(s)); };
+    };
+    auto const opens_unverified = []<class S>(S &&) {
+        return requires(S &&s) { form<login>::unverified_adopt(std::forward<S>(s)); };
+    };
+    CHECK(decodes(std::move(lvalue)));
+    CHECK_FALSE(decodes(lvalue));
+    CHECK(opens(std::move(lvalue)));
+    CHECK_FALSE(opens(lvalue));
+    CHECK(decodes_unverified(std::move(lvalue)));
+    CHECK_FALSE(decodes_unverified(lvalue));
+    CHECK(opens_unverified(std::move(lvalue)));
+    CHECK_FALSE(opens_unverified(lvalue));
+}
