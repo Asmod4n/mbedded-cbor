@@ -638,6 +638,13 @@ result<owning<item>> decode(Encoded &&encoded)
 }
 
 /**
+ * @brief Does not compile: a `char const *` or `char *` gives no length, and the bytes of CBOR can hold a NUL.
+ * @ingroup decode
+ */
+template <detail::c_string P>
+result<owning<item>> decode(P &&) = delete;
+
+/**
  * @brief Decodes the one top-level item in `encoded` as cbor::decode() does, and resolves its tags 28 and 29.
  *
  * Tags 28 and 29 of the value-sharing registration are resolved, with a table for this call: a tag 28 makes no
@@ -686,5 +693,12 @@ result<owning<item>> decode_cycles(Encoded &&encoded)
 {
     return decode_cycles(detail::chars_of(encoded));
 }
+
+/**
+ * @brief Does not compile: a `char const *` or `char *` gives no length, and the bytes of CBOR can hold a NUL.
+ * @ingroup decode
+ */
+template <detail::c_string P>
+result<owning<item>> decode_cycles(P &&) = delete;
 
 }

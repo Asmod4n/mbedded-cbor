@@ -65,6 +65,9 @@ namespace detail
 template <class T>
 concept byte_like = std::same_as<T, char> || std::same_as<T, unsigned char> || std::same_as<T, std::byte>;
 
+template <class P>
+concept c_string = std::same_as<std::remove_cvref_t<P>, char const *> || std::same_as<std::remove_cvref_t<P>, char *>;
+
 }
 
 template <class R>

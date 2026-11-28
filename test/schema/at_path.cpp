@@ -8,6 +8,12 @@ namespace schema_types
 template <class T, cbor::fixed_string Path, class... Index>
 concept message_path_reads = requires(std::string_view const s, Index const... i) { form<T>::template at_path<Path>(s, i...); };
 
+template <class T, cbor::fixed_string Path, class P>
+concept message_path_reads_from = requires(P const p) { form<T>::template at_path<Path>(p); };
+
+template <class T, cbor::fixed_string Path, class P>
+concept unverified_path_reads_from = requires(P const p) { form<T>::template unverified_at_path<Path>(p); };
+
 } // namespace schema_types
 
 // A path over fixed fields becomes one offset at compile time. A text is copied into a std::string, so it cannot
@@ -246,6 +252,18 @@ TEST_CASE("at_path: [n] into a byte string does not compile past its end or into
     CHECK_FALSE(message_path_reads<byte_fields, "$.fixed[0].x">);
     CHECK_FALSE(message_path_reads<byte_fields, "$.list[0][0]">);
     CHECK_FALSE(message_path_reads<byte_record, "$.name[0]">);
+}
+
+// A char pointer gives no length, and the bytes of a message hold NUL, so at_path and unverified_at_path take no
+// char pointer. A std::string_view with the same path is taken, so the refusal comes from the pointer alone.
+TEST_CASE("at_path and unverified_at_path: a char pointer does not compile")
+{
+    CHECK(message_path_reads_from<byte_fields, "$.fixed[2]", std::string_view>);
+    CHECK(unverified_path_reads_from<byte_fields, "$.fixed[2]", std::string_view>);
+    CHECK_FALSE(message_path_reads_from<byte_fields, "$.fixed[2]", char const *>);
+    CHECK_FALSE(message_path_reads_from<byte_fields, "$.fixed[2]", char *>);
+    CHECK_FALSE(unverified_path_reads_from<byte_fields, "$.fixed[2]", char const *>);
+    CHECK_FALSE(unverified_path_reads_from<byte_fields, "$.fixed[2]", char *>);
 }
 
 // A verified read checks the head of a byte string before it reads a byte of it.

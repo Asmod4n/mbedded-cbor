@@ -128,6 +128,10 @@ private:
         requires detail::is_target_v<std::remove_reference_t<Target>>
     friend result<std::size_t> encode(Target &&out, item root);
 
+    friend result<std::string> encode(item root);
+
+    friend result<std::string> encode(owning<item> const &tree);
+
     template <class V>
         requires(!std::same_as<V, item> && !std::same_as<V, owning<item>>)
     friend result<std::string> encode(V const &value);

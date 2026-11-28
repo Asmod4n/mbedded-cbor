@@ -4881,6 +4881,12 @@ public:
     }
 
     /**
+     * @brief Does not compile: a `char const *` or `char *` gives no length, and the bytes of CBOR can hold a NUL.
+     */
+    template <fixed_string Path, detail::c_string P, std::convertible_to<std::size_t>... Index>
+    static void at_path(P &&, Index const...) = delete;
+
+    /**
      * @brief Reads the whole message into a `T` and returns it in a `cbor::ref<T>` that holds the owner of the bytes.
      *
      * A `std::string_view` member views the bytes.
@@ -5077,6 +5083,12 @@ public:
         auto read = at_path_with_directory<Path, false, detail::description_place::inside>(encoded, indexes...);
         return result<typename decltype(read)::value_type>(std::move(read));
     }
+
+    /**
+     * @brief Does not compile: a `char const *` or `char *` gives no length, and the bytes of CBOR can hold a NUL.
+     */
+    template <fixed_string Path, detail::c_string P, std::convertible_to<std::size_t>... Index>
+    static void unverified_at_path(P &&, Index const...) = delete;
 
     /**
      * @brief Reads the whole message as cbor::schema::decode() does, and does not check the data of the message.

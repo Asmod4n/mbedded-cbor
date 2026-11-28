@@ -3196,6 +3196,13 @@ result<std::string> diagnostic_notation(Encoded &&encoded)
 }
 
 /**
+ * @brief Does not compile: a `char const *` or `char *` gives no length, and the bytes of CBOR can hold a NUL.
+ * @ingroup tools
+ */
+template <detail::c_string P>
+result<std::string> diagnostic_notation(P &&) = delete;
+
+/**
  * @brief Gives the CBOR bytes that the extended diagnostic notation (EDN) in @p text writes.
  *
  * The text holds one item, with white space and comments around it, in the notation of RFC 8949 section 8 and

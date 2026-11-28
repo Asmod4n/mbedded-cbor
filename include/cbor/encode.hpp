@@ -70,6 +70,14 @@ result<ref<std::span<iovec const>>> encode_iov(item const root);
  * one is copied into a block. The result holds the whole tree alive. The bytes and the errors are those of
  * cbor::encode_iov(item).
  *
+ * @code{.example}
+ * message: [1, "a"]
+ * call: auto const tree = cbor::decode(bytes)
+ * result: owning item of [1, "a"]
+ * call: cbor::encode_iov(*tree)
+ * result: ref to 1 piece, the 4 bytes 82 01 61 61
+ * @endcode
+ *
  * @snippet doc_reference_item.cpp encode_iov
  * @see cbor::encode_iov(item)
  *
@@ -172,6 +180,8 @@ public:
     template <class Target>
     static std::expected<std::size_t, error> encode_into(Target &&target, item const root);
 
+    static std::expected<std::string, error> encode_to_string(item const root);
+
 private:
     struct head_parts {
         major_type major;
@@ -223,7 +233,7 @@ private:
  * reaches it again is a tag 29 with the index of that mark, in its shortest head.
  * `out` is one of these:
  * - a container of bytes, for example `std::string`: the call appends;
- * - a `std::span` of bytes: the call writes into it and allocates nothing;
+ * - a `std::span` of `char`, `unsigned char` or `std::byte`: the call writes into it and allocates nothing;
  * - an object with `allocate(std::size_t)`, which gives a writer with `append(std::string_view)` and
  *   `done(std::size_t)`.
  *
@@ -266,6 +276,28 @@ private:
 template <class Target>
     requires detail::is_target_v<std::remove_reference_t<Target>>
 result<std::size_t> encode(Target &&out, item const root);
+
+/**
+ * @brief Writes the tree at `root` into a new `std::string`: the bytes that cbor::encode(Target &&, item) appends.
+ *
+ * @retval nesting_depth_exceeded as cbor::encode(Target &&, item)
+ * @throws std::bad_alloc a refused allocation of the result
+ * @see cbor::encode(owning<item> const &)
+ *
+ * @ingroup encode
+ */
+result<std::string> encode(item const root);
+
+/**
+ * @brief Writes the tree that `tree` owns into a new `std::string`, as cbor::encode(item) writes its root.
+ *
+ * @retval nesting_depth_exceeded as cbor::encode(Target &&, item)
+ * @throws std::bad_alloc a refused allocation of the result
+ * @see cbor::encode(item)
+ *
+ * @ingroup encode
+ */
+result<std::string> encode(owning<item> const &tree);
 
 template <class Writer>
 struct detail::encoding::binary_writer {
@@ -838,6 +870,24 @@ template <class Target>
 result<std::size_t> encode(Target &&out, item const root)
 {
     return result<std::size_t>(detail::encoding::encode_into(std::forward<Target>(out), root));
+}
+
+inline std::expected<std::string, error> detail::encoding::encode_to_string(item const root)
+{
+    std::string out;
+    if (auto const r = encode_into(out, root); !r) [[unlikely]]
+        return std::unexpected(r.error());
+    return out;
+}
+
+inline result<std::string> encode(item const root)
+{
+    return result<std::string>(detail::encoding::encode_to_string(root));
+}
+
+inline result<std::string> encode(owning<item> const &tree)
+{
+    return result<std::string>(detail::encoding::encode_to_string(*tree));
 }
 
 #if __has_include(<sys/uio.h>)

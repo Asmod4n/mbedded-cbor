@@ -29,6 +29,7 @@
 #include "ieee754.hpp"
 #include "rfc8746.hpp"
 #include "error.hpp"
+#include "ref.hpp"
 #include "rfc8949.hpp"
 #include "validity.hpp"
 
@@ -88,8 +89,7 @@ template <class Target>
 constexpr bool is_target_v =
     requires(Target &target) {
         std::span(target);
-        requires std::same_as<typename Target::element_type, char> ||
-                     std::same_as<typename Target::element_type, std::byte>;
+        requires byte_like<typename Target::element_type>;
         requires !requires { target.resize(std::size_t{}); };
     } || byte_container<Target> ||
     requires(Target &target, std::size_t const hint) { target.allocate(hint).done(hint); };

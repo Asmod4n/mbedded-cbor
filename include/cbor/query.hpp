@@ -106,6 +106,13 @@ result<T> at_path(Encoded &&encoded)
 }
 
 /**
+ * @brief Does not compile: a `char const *` or `char *` gives no length, and the bytes of CBOR can hold a NUL.
+ * @ingroup path
+ */
+template <fixed_string Path, class T, detail::c_string P>
+result<T> at_path(P &&) = delete;
+
+/**
  * @brief Reads a view at a path in bytes that `owner` keeps alive.
  * @ingroup path
  */
@@ -1265,6 +1272,13 @@ result<T> at_path(Encoded &&encoded, path::query<T> const &e)
 {
     return at_path(detail::chars_of(encoded), e);
 }
+
+/**
+ * @brief Does not compile: a `char const *` or `char *` gives no length, and the bytes of CBOR can hold a NUL.
+ * @ingroup path
+ */
+template <scalar_result T, detail::c_string P>
+result<T> at_path(P &&, path::query<T> const &) = delete;
 
 /**
  * @brief Reads a view at a query in bytes that `owner` keeps alive.

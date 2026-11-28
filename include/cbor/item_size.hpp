@@ -182,4 +182,11 @@ result<std::size_t> item_size(Encoded &&encoded)
     return item_size(detail::chars_of(encoded));
 }
 
+/**
+ * @brief Does not compile: a `char const *` or `char *` gives no length, and the bytes of CBOR can hold a NUL.
+ * @ingroup tools
+ */
+template <detail::c_string P>
+result<std::size_t> item_size(P &&) = delete;
+
 }
