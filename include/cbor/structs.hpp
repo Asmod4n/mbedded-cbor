@@ -302,8 +302,18 @@ class basic_generic
     static constexpr bool is_std_list<std::list<E, A>> = true;
 
     template <class U>
+    static constexpr bool is_char_pointer = std::same_as<std::remove_cv_t<U>, char const *> ||
+                                            std::same_as<std::remove_cv_t<U>, char *>;
+
+    template <class U>
+    static constexpr bool is_char_array =
+        std::is_bounded_array_v<U> && std::rank_v<U> == 1 &&
+        std::same_as<std::remove_cv_t<std::remove_extent_t<U>>, char>;
+
+    template <class U>
     static constexpr bool is_object_pointer =
-        (std::is_pointer_v<U> && std::is_object_v<std::remove_pointer_t<U>>) || is_smart_pointer<U>;
+        (std::is_pointer_v<U> && std::is_object_v<std::remove_pointer_t<U>> && !is_char_pointer<U>) ||
+        is_smart_pointer<U>;
 
     template <class U>
     using pointee_t = std::remove_cv_t<typename std::pointer_traits<U>::element_type>;
@@ -629,7 +639,7 @@ class basic_generic
                    h.argument <= static_cast<std::uint64_t>(std::numeric_limits<U>::max());
         else if constexpr (is_tagged_standard_type<U>)
             return h.major == major_type::tag && standard_tag_accepted<U>(h.argument);
-        else if constexpr (is_basic_string<U> || std::same_as<U, std::string_view>)
+        else if constexpr (is_basic_string<U> || std::same_as<U, std::string_view> || is_char_array<U>)
             return h.major == major_type::text_string;
         else if constexpr (std::same_as<U, std::span<std::byte const>>)
             return h.major == major_type::byte_string;
@@ -896,6 +906,23 @@ class basic_generic
         } else if constexpr (std::same_as<U, std::nullptr_t>) {
             if (!detail::heads::is_null(h)) [[unlikely]]
                 return std::unexpected(error::incorrect_type);
+            return {};
+        } else if constexpr (is_char_pointer<U>) {
+            static_assert(false, "cbor::structs does not read into a char pointer: a std::string member holds a "
+                                 "copy of the text, and a std::string_view member views it.");
+            return {};
+        } else if constexpr (is_char_array<U>) {
+            if (h.major != major_type::text_string) [[unlikely]]
+                return std::unexpected(error::incorrect_type);
+            if (auto const r =
+                    detail::validity::check_limit(h.argument, std::extent_v<U>, error::string_length_exceeded);
+                !r) [[unlikely]]
+                return r;
+            auto const text = d.decode_string(h.argument);
+            if (!text) [[unlikely]]
+                return std::unexpected(text.error());
+            std::ranges::fill(std::ranges::copy(*text, std::ranges::begin(out)).out, std::ranges::end(out),
+                              '\0');
             return {};
         } else if constexpr (is_object_pointer<U>) {
             if (detail::heads::is_null(h)) {
@@ -2089,7 +2116,8 @@ class basic_generic
     static std::expected<std::size_t, error> write_value(Out const out, std::size_t at, U const &value)
     {
         if constexpr (!std::is_arithmetic_v<U> && !std::is_enum_v<U> && !is_basic_string<U> &&
-                      !std::same_as<U, std::string_view> && !std::same_as<U, std::span<std::byte const>>)
+                      !std::same_as<U, std::string_view> && !std::same_as<U, std::span<std::byte const>> &&
+                      !is_char_pointer<U> && !is_char_array<U>)
             if (auto const r = detail::validity::check_recursion_limit(); !r) [[unlikely]]
                 return std::unexpected(r.error());
         if constexpr (has_describe_value<U>) {
@@ -2104,6 +2132,13 @@ class basic_generic
             return put_simple(out, at, value ? simple_value::true_value : simple_value::false_value);
         } else if constexpr (std::same_as<U, std::nullptr_t>) {
             return put_simple(out, at, simple_value::null);
+        } else if constexpr (is_char_pointer<U>) {
+            if (!value)
+                return put_simple(out, at, simple_value::null);
+            return write_value(out, at, std::string_view(value));
+        } else if constexpr (is_char_array<U>) {
+            return write_value(out, at,
+                               std::string_view(std::ranges::begin(value), std::ranges::find(value, '\0')));
         } else if constexpr (is_object_pointer<U>) {
             if (!value)
                 return put_simple(out, at, simple_value::null);
@@ -2431,8 +2466,11 @@ using generic = basic_generic<false>;
  * cbor::describe_members specialization; an aggregate without one does not compile, also where reflection or
  * Boost.PFR is present. A struct is a map, and its keys come in the order of RFC 8949 4.2.1.
  * A cbor::item and a cbor::owning<cbor::item> take the overload that writes a tree.
- * A `U*`, `std::unique_ptr<U>` or `std::shared_ptr<U>` writes null when it is empty, and else the value of its
- * target. The call writes an object once for each path from `value` to it, so the size of the output and the run
+ * A `char const *` or `char *` writes the text string of the chars before its NUL, as `std::string_view` reads
+ * them, and null when it is null. A `char[N]`, such as a string literal, writes the text string of the chars
+ * before its first NUL, or of all N chars when none is NUL.
+ * Another `U*`, a `std::unique_ptr<U>` or a `std::shared_ptr<U>` writes null when it is empty, and else the value of
+ * its target. The call writes an object once for each path from `value` to it, so the size of the output and the run
  * time grow with the number of paths. A cycle through pointers gives nesting_depth_exceeded. cbor::encode_cycles()
  * writes a cycle with tags 28 and 29.
  *
@@ -2590,6 +2628,8 @@ inline result<std::size_t> encode_cycles(Target &&out, T const &value)
  * | an enum with a fixed underlying type | the integer |
  * | `float`, `double` | the shortest float that holds the value |
  * | `std::basic_string<char>`, `std::string_view` | a text string |
+ * | `char[N]` | a text string of the chars before the first NUL, or of all N chars when none is NUL; `decode` gives `string_length_exceeded` for a text longer than N and fills the chars after the text with NUL |
+ * | `char const *`, `char *` | a text string of the chars before the NUL, as `std::string_view` reads them; `null` for a null pointer; `decode` does not compile |
  * | `std::span<std::byte const>` | a byte string |
  * | `std::vector`, `std::array` of `std::byte`, an integer, `float`, `double` | an RFC 8746 typed array |
  * | `std::set`, `std::flat_set` | tag 258 on an array |
@@ -2606,7 +2646,7 @@ inline result<std::size_t> encode_cycles(Target &&out, T const &value)
  * | a map type; a multimap type | a map; a map to arrays |
  * | another container | an array |
  * | `cbor::tagged_item<N, E>` | tag N on the item of E |
- * | `U*`, `std::unique_ptr<U>`, `std::shared_ptr<U>` | `null` when empty, else the item of U |
+ * | `U*` with U not `char`, `std::unique_ptr<U>`, `std::shared_ptr<U>` | `null` when empty, else the item of U |
  * | a struct | a map; a struct in a struct is a map in a map |
  * | a struct that holds a `std::vector` of itself | a map whose arrays hold maps of the same form, at any depth |
  *
@@ -2692,7 +2732,8 @@ public:
      * @retval nesting_depth_exceeded the item is deeper than the stack of the thread holds
      * @retval inadmissible_type_for_tag_content a tag has content that its definition does not allow
      * @retval invalid_tag a value under tag 28 or tag 29
-     * @retval string_length_exceeded a string is longer than `limits::string_length`
+     * @retval string_length_exceeded a string is longer than `limits::string_length`, or a text is longer than the N
+     * of a `char[N]`
      * @retval container_elements_exceeded the count of an array or a map is greater than `limits::container_elements`
      * @throws std::bad_alloc a refused allocation
      * @snippet doc_reference_structs.cpp decode
@@ -2950,7 +2991,7 @@ void copy_views_into_zone(T &value, string_saver &zone, kept_objects &kept)
         detail::copy_views_into_zone(value.bytes, zone, kept);
     } else if constexpr (std::is_arithmetic_v<T> || std::is_enum_v<T> || detail::generic::is_sys_time<T> ||
                          detail::generic::is_clock_time<T> || detail::generic::is_duration<T> ||
-                         std::is_same_v<T, std::nullptr_t> ||
+                         std::is_same_v<T, std::nullptr_t> || detail::generic::is_char_array<T> ||
                          requires { typename T::traits_type; typename T::allocator_type; }) {
     } else if constexpr (requires { typename T::value_type; value.has_value(); *value; }) {
         if (value)
