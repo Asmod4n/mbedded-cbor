@@ -104,9 +104,8 @@ struct member {
  * `value` in place of `members`: a static function `value(T const &)` that gives a value cbor::encode writes.
  * That value is a number, a string, a bool, `nullptr`, a `std::variant` of these, a sized range of `T` (an
  * array) or a sized range of `std::pair<K, T>` (a map); cbor::encode calls `value` again for each `T` in it.
- * `cbor::has_describe_value<T>` is true for such a specialization. cbor::encode writes `T` in one pass and
- * calls `value` once for each object. A specialization with both `members` and `value` does not compile, and
- * cbor::structs and cbor::schema do not read such a `T`.
+ * `cbor::has_describe_value<T>` is true for such a specialization. A specialization with both `members` and
+ * `value` does not compile, and cbor::structs and cbor::schema do not read such a `T`.
  *
  * cbor::encode writes a struct only through its description. For cbor::structs, a class that is not an
  * aggregate, or that has a base class, needs a description; cbor::structs then reads the members, the keys

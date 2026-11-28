@@ -48,6 +48,7 @@ namespace cbor
  * A char array, such as a literal, does not compile, because it holds a NUL after its last byte.
  * A `std::shared_ptr` to bytes that are not const does not compile.
  * The reader cannot be copied.
+ * After an error other than `too_little_data`, every call of `next` gives that error, and `feed` keeps no byte.
  *
  * @code{.example}
  * bytes: 82 01 02 03
@@ -79,8 +80,6 @@ namespace cbor
  * @retval syntax_error the bytes are not a well-formed item
  * @retval indefinite_length a head uses indefinite length
  * @throws std::logic_error a null `std::shared_ptr`, or a call on a reader that was moved from
- *
- * After an error other than `too_little_data`, every call of `next` gives that error, and `feed` keeps no byte.
  *
  * @snippet doc_reference_tools.cpp sequence_reader
  * @see cbor::sequence

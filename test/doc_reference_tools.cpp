@@ -145,3 +145,17 @@ TEST_CASE("doc reference tools: diagnostic_notation")
     CHECK_EQ(cbor::diagnostic_notation("\x9f\x01\xff"sv), "[_ 1]"s);
     CHECK_EQ(cbor::diagnostic_notation("\x01\x02"sv), std::unexpected(cbor::error::syntax_error));
 }
+
+// diagnostic_notation.hpp, snippet parse_edn: the tree of an EDN text gives the same text back, and a cut text is
+// syntax_error. The test exists so that the snippet compiles and gives the values that its comments state.
+TEST_CASE("doc reference tools: parse_edn")
+{
+    // [parse_edn]
+    auto const tree = cbor::parse_edn(R"({"a": [1, h'01']})");
+    auto const text = (**tree).to_edn();          // {"a": [1, h'01']}
+    auto const broken = cbor::parse_edn("[1,");  // syntax_error
+    // [parse_edn]
+    REQUIRE(tree.has_value());
+    CHECK_EQ(text, R"({"a": [1, h'01']})"s);
+    CHECK_EQ(broken.error(), cbor::error::syntax_error);
+}

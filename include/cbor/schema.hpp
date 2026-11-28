@@ -3685,9 +3685,9 @@ class reflection
  * @endcode
  *
  * @retval at, first, last `index_out_of_bounds` as a value
+ * @throws std::logic_error `operator[]` outside the view, or `front` and `back` on an empty view
  * @snippet doc_reference_schema.cpp typed_array_view
  * @see cbor::schema::accessor
- * @throws std::logic_error `operator[]` outside the view, or `front` and `back` on an empty view
  *
  * @ingroup schema
  */
@@ -3980,6 +3980,13 @@ consteval std::size_t detail::reflection::member_offset()
 }
 
 /**
+ * @brief Writes a `T` as one Packed CBOR message (`wire`), and reads the message in place or into a `T`.
+ *
+ * @snippet doc_reference_schema.cpp schema group
+ * @see cbor::schema::encode()
+ * @see cbor::schema::adopt()
+ * @see cbor::schema::%decode()
+ *
  * @ingroup schema
  */
 template <class T>
@@ -4198,11 +4205,11 @@ public:
      * `get<A>()` of another alternative
      * @retval invalid_tag a tag 28 or a tag 29 where the path reads a head
      * @retval unpopulated_table_index, syntax_error a broken reference
+     * @throws std::logic_error a call on a moved-from accessor
      * @snippet doc_reference_schema.cpp accessor
      * @snippet doc_reference_schema.cpp accessor variant
      * @see cbor::schema::adopt()
      * @see cbor::typed_array_view
-     * @throws std::logic_error a call on a moved-from accessor
      *
      * @ingroup schema
      */
@@ -4417,8 +4424,8 @@ public:
          * Unlike `std::ranges::for_each`, which returns `std::ranges::in_fun_result`, it returns `void`.
          * No owner is copied for an element.
          *
-         * @see cbor::schema::borrowed_accessor
          * @throws std::logic_error a call on a moved-from accessor
+         * @see cbor::schema::borrowed_accessor
          */
         template <class F, class Self>
             requires(std::is_lvalue_reference_v<Self> && iterable)
@@ -4793,11 +4800,11 @@ public:
      * bytes agree with the description of `T` as far as they go
      * @retval incorrect_type a message of another struct whose bytes do not reach the end that they give
      * @throws std::bad_alloc an allocation of the owner fails (the rvalue form)
+     * @throws std::logic_error a null or empty owner
      * @snippet doc_reference_schema.cpp path
      * @see cbor::schema::accessor
      * @see cbor::schema::at_path()
      * @see cbor::schema::%decode()
-     * @throws std::logic_error a null or empty owner
      */
     template <owning_range_of_bytes Encoded>
         requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>())
@@ -4886,6 +4893,9 @@ public:
      * the description: decode reads them into a `std::tuple` and calls `std::make_from_tuple`.
      * An element of a container with an allocator makes that tuple with the allocator of the container.
      *
+     * It checks every item and the parts that no read of one item checks: the packing prefix, the table count, the
+     * length of the directory, the tag of the root and of each struct, the rump and the start of the first item.
+     *
      * @code{.example}
      * bytes: d8 71 82 9a 00 00 00 15 d8 72 84 64 6d 61 6b 65 65 73 65 61 74 73 65 74 69 72 65 73 65 74 72 61 63 6b d8 72 82 68 64 69 61 6d 65 74 65 72 68 70 72 65 73 73 75 72 65 82 19 07 08 82 82 68 64 69 61 6d 65 74 65 72 18 45 82 68 70 72 65 73 73 75 72 65 18 55 f7 f7 f7 f7 f7 f7 f7 f7 f7 f7 f7 f7 f7 d9 07 09 d8 80 9a 00 00 00 04 c6 1a 00 00 00 01 18 05 c6 3a 00 00 00 01 c6 1a 00 00 00 02 5a 00 00 00 10 00 00 00 d3 00 00 00 94 00 00 00 9e 00 00 00 b4 7a 00 00 00 05 56 6f 6c 76 6f d9 80 69 82 e2 5a 00 00 00 0c 11 00 00 00 20 40 12 00 00 00 10 40 d8 56 5a 00 00 00 18 00 00 00 00 00 00 f0 3f 00 00 00 00 00 00 00 40 00 00 00 00 00 00 08 40 c6 00
      * call: auto const back = cbor::schema<car>::decode(std::move(bytes))
@@ -4893,9 +4903,6 @@ public:
      * call: (*back)->make
      * result: "Volvo"
      * @endcode
-     *
-     * It checks every item and the parts that no read of one item checks: the packing prefix, the table count, the
-     * length of the directory, the tag of the root and of each struct, the rump and the start of the first item.
      *
      * @retval too_little_data the message is cut: it is shorter than its table and root, and its bytes agree with the
      * description of `T` as far as they go
@@ -4906,12 +4913,12 @@ public:
      * @retval inadmissible_type_for_tag_content a typed array whose length is not a multiple of its element size
      * @retval nesting_depth_exceeded a variant item, like a list, a map and an optional, is one level deeper than
      * its parent
+     * @throws std::bad_alloc an allocation of the result fails
+     * @throws std::logic_error a null or empty owner
      * @snippet doc_reference_schema.cpp decode
      * @see cbor::schema::encode()
      * @see cbor::schema::adopt()
      * @see cbor::ref
-     * @throws std::bad_alloc an allocation of the result fails
-     * @throws std::logic_error a null or empty owner
      */
     template <owning_range_of_bytes Encoded>
         requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>())

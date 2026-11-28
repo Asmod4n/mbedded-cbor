@@ -3232,6 +3232,7 @@ class edn_literal;
  * Only the literal makes one, so the bytes are always one well-formed item, as cbor::diag2cbor() writes it.
  * cbor::lazy::at() takes it as a key or an index.
  *
+ * @snippet doc_reference_lazy.cpp at_edn
  * @see cbor::lazy::at()
  * @see cbor::diag2cbor()
  *
@@ -3310,6 +3311,7 @@ consteval auto operator""_edn()
  * where a build sets that limit
  * @retval inadmissible_type_for_tag_content a typed array (RFC 8746) whose content is not a byte string of
  * whole elements
+ * @snippet doc_reference_tools.cpp parse_edn
  * @see cbor::diag2cbor()
  * @see item::to_edn()
  *
@@ -3333,7 +3335,7 @@ inline std::expected<std::string, error> item::to_edn_or_error() const
 /**
  * @brief Gives the text of the tree at `root` in the extended diagnostic notation (EDN).
  *
- * A tree with no `shared_reference` is walked; the call reads no bytes. Each integer, length and tag number carries
+ * Each integer, length and tag number carries
  * the encoding indicator of the width that its item keeps, as cbor::diagnostic_notation() writes it, and a float
  * keeps its width. A tag 24 gives its byte string. cbor::parse_edn() reads the text back into the same tree.
  * A `root` that holds a `shared_reference` (a tree of cbor::decode_cycles()) gives the text of the bytes of

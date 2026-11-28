@@ -70,15 +70,6 @@ result<ref<std::span<iovec const>>> encode_iov(item const root);
  * one is copied into a block. The result holds the whole tree alive. The bytes and the errors are those of
  * cbor::encode_iov(item).
  *
- * @code{.output}
- * bytes: 82 01 61 61
- * call: auto const tree = cbor::decode(bytes)
- * result: owning item of [1, "a"]
- * call: auto const pieces = cbor::encode_iov(*tree)
- * (*pieces)->size(): 1
- * sent with writev: [1, "a"]
- * @endcode
- *
  * @snippet doc_reference_item.cpp encode_iov
  * @see cbor::encode_iov(item)
  *
@@ -225,13 +216,11 @@ private:
  *
  * Each integer, length and tag number keeps the width of its head, from `additional_information()`.
  * A float keeps its width.
- * A tree without a `shared_reference` is written in one pass over its items in their order, with no recursion, and
- * the call writes no tag 28 or 29 of its own. A bignum whose magnitude fits 64 bits is written as the integer.
+ * A tree without a `shared_reference` is written with no recursion, and the call writes no tag 28 or 29 of its own. A bignum whose magnitude fits 64 bits is written as the integer.
  * A tag 28 and a tag 29 of a tree of cbor::lazy::to_item() are written as they are.
  * A `shared_reference` stands for the item it names.
- * A walk before the write finds each item that a depth-first walk reaches again while it is inside that item.
- * Such an item gets a tag 28, and each edge that reaches it again is a tag 29 with the index of that mark, in its
- * shortest head.
+ * An item that a depth-first walk reaches again while it is inside that item gets a tag 28, and each edge that
+ * reaches it again is a tag 29 with the index of that mark, in its shortest head.
  * `out` is one of these:
  * - a container of bytes, for example `std::string`: the call appends;
  * - a `std::span` of bytes: the call writes into it and allocates nothing;

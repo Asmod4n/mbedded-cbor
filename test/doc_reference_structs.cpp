@@ -276,3 +276,33 @@ TEST_CASE("doc reference structs: CBOR_DEFINE_TYPE")
                      "checksum\x07"s);
 }
 
+
+namespace reference_cycles
+{
+
+struct loop {
+    loop *self;
+};
+
+} // namespace reference_cycles
+
+CBOR_DEFINE_TYPE_MEMBERS(reference_cycles::loop, cbor::untagged, self);
+
+// structs.hpp, snippet encode_cycles: a node that points to itself is one object under tag 28, and its pointer is a
+// tag 29 with the index 0. Both forms write the same bytes. The test exists so that the snippet of both entries of
+// cbor::encode_cycles compiles and gives the values that its comments state.
+TEST_CASE("doc reference structs: encode_cycles")
+{
+    // [encode_cycles]
+    reference_cycles::loop self{nullptr};
+    self.self = &self;
+    auto const bytes = cbor::encode_cycles(self);  // 28({"self": 29(0)})
+    std::string out;
+    auto const appended = cbor::encode_cycles(out, self);  // the count of the same bytes, appended to out
+    // [encode_cycles]
+    REQUIRE(bytes.has_value());
+    CHECK_EQ(cbor::diagnostic_notation(*bytes), R"(28({"self": 29(0)}))"s);
+    REQUIRE(appended.has_value());
+    CHECK_EQ(*appended, bytes->size());
+    CHECK_EQ(out, *bytes);
+}

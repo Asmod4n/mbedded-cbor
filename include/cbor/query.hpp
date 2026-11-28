@@ -123,8 +123,8 @@ result<ref<T>> at_path(std::shared_ptr<Encoded const> owner);
 
 /**
  * @brief Reads a view at a path, and moves the bytes into a new owner.
- * @ingroup path
  * @throws std::bad_alloc an allocation of the owner fails
+ * @ingroup path
  */
 template <fixed_string Path, class T, owning_range_of_bytes Encoded>
     requires(is_singular_query_v<Path> && view_result<T>)
@@ -138,7 +138,15 @@ template <fixed_string Path, copied_value T>
     requires is_singular_query_v<Path>
 result<T> at_path(std::basic_string_view<char> encoded);
 
-/** @ingroup path */
+/**
+ * @brief Holds cbor::path::compile(), which parses a JSONPath (RFC 9535) at run time into a cbor::path::query.
+ *
+ * @snippet doc_reference_path.cpp compile
+ * @see cbor::path::compile()
+ * @see cbor::path::query
+ *
+ * @ingroup path
+ */
 class path
 {
     struct selector {
@@ -1100,7 +1108,6 @@ public:
      * @brief Parses a JSONPath (RFC 9535) at run time and gives a cbor::path::query.
      *
      * The query owns its data, so `%path` can end after the call.
-     * An apply of the query does not parse again.
      * `T` is the result type: a scalar, a view type, `cbor::lazy` or cbor::nodelist.
      * The call reads no CBOR.
      * A path at run time reads the same grammar as a path at compile time, with EDN literals in brackets and in
@@ -1299,8 +1306,8 @@ result<typename path::query<T>::result_type> at_path(std::shared_ptr<Encoded con
 
 /**
  * @brief Reads the result of a query, and moves the bytes into a new owner.
- * @ingroup path
  * @throws std::bad_alloc an allocation of the owner fails
+ * @ingroup path
  */
 template <class T, owning_range_of_bytes Encoded>
     requires(view_result<T> || std::is_same_v<T, lazy> || std::is_same_v<T, nodelist>)

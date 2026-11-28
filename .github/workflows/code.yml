@@ -32,11 +32,11 @@ jobs:
           BEFORE: ${{ github.event.before }}
         run: |
           if [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
-            base=$(git merge-base origin/main HEAD)
+            base=$(git merge-base origin/main HEAD || true)
           else
             base=$BEFORE
           fi
-          if [ "$base" = "$(git rev-parse HEAD)" ] || ! git cat-file -e "$base^{commit}"; then
+          if [ -z "$base" ] || [ "$base" = "$(git rev-parse HEAD)" ] || ! git cat-file -e "$base^{commit}"; then
             base=$(git hash-object -t tree /dev/null)
           fi
           files=$(bash .github/code_changed.sh "$base" HEAD)

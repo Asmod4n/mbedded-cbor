@@ -2433,8 +2433,8 @@ using generic = basic_generic<false>;
  * A cbor::item and a cbor::owning<cbor::item> take the overload that writes a tree.
  * A `U*`, `std::unique_ptr<U>` or `std::shared_ptr<U>` writes null when it is empty, and else the value of its
  * target. The call writes an object once for each path from `value` to it, so the size of the output and the run
- * time grow with the number of paths. A cycle through pointers recurses until the stack of the thread is full, and
- * the call then gives nesting_depth_exceeded. cbor::encode_cycles() writes a cycle with tags 28 and 29.
+ * time grow with the number of paths. A cycle through pointers gives nesting_depth_exceeded. cbor::encode_cycles()
+ * writes a cycle with tags 28 and 29.
  *
  * @code{.example}
  * message: {"name": "ann", "age": 30}
@@ -2529,14 +2529,14 @@ inline result<std::string> to_edn(T const &value)
  * index counts the tags 28 of the call in the order in which they are written. Each other pointer writes the value
  * of its target, as cbor::encode does: an object that two pointers reach outside a cycle is written twice, and an
  * object on a cycle gets a tag 28 on each path to it. Such a tag 28 can stand with no tag 29 that names it.
- * cbor::decode_cycles() reads the bytes. The call walks the value twice, and the first walk writes no bytes. A `T`
- * that holds no pointer gives the bytes of cbor::encode.
+ * cbor::decode_cycles() reads the bytes. A `T` that holds no pointer gives the bytes of cbor::encode.
  *
  * @retval value_too_large the size of the bytes does not fit in `std::size_t`
  * @retval nesting_depth_exceeded the value is deeper than the stack of the thread holds
  * @retval cyclic_data_structure a `std::unique_ptr` or a `std::shared_ptr` closes a cycle
  * @throws std::logic_error a `std::chrono::year_month_day` that is no valid date
  * @throws std::bad_alloc a refused allocation of the result or of the table of the objects
+ * @snippet doc_reference_structs.cpp encode_cycles
  * @see cbor::encode(T const &)
  * @see cbor::decode_cycles()
  *
@@ -2563,6 +2563,7 @@ inline result<std::string> encode_cycles(T const &value)
  * @retval not_enough_memory, io_error the writer gives this error
  * @throws std::logic_error a `std::chrono::year_month_day` that is no valid date
  * @throws std::bad_alloc a refused allocation of the table of the objects
+ * @snippet doc_reference_structs.cpp encode_cycles
  * @see cbor::encode_cycles(T const &)
  *
  * @ingroup encode
@@ -2821,8 +2822,8 @@ public:
      * `out` is a `std::string`, a container of `char`, a `std::span<char>` or a writer.
      * A type that `structs` does not take does not compile.
      * A pointer writes null when it is empty, and else the value of its target once for each path to it, so the
-     * size of the output and the run time grow with the number of paths. A cycle through pointers recurses until the
-     * stack of the thread is full, and the call then gives nesting_depth_exceeded.
+     * size of the output and the run time grow with the number of paths. A cycle through pointers gives
+     * nesting_depth_exceeded.
      *
      * @code{.example}
      * message: {"name": "ann", "age": 30}

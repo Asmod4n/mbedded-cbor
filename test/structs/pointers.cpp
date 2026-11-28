@@ -286,7 +286,7 @@ TEST_CASE("structs pointers: a tree of std::unique_ptr")
                         R"( {"v": 3, "kids": [{"v": 4, "kids": []}]}]})");
 }
 
-// The owner decided that cbor::encode recurses through a cycle until the stack is full and then gives
+// The owner decided that cbor::encode follows a cycle until the check of the stack stops it, and then gives
 // nesting_depth_exceeded. The check of the stack stands between two levels of the recursion, so the frames between
 // two checks must fit the reserve of the stack; the test runs on a small stack, and in the ASan build at -O0, where
 // the frames are largest. The span is larger than the bytes that the small stack lets the call write.
