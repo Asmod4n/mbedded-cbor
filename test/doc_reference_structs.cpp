@@ -30,6 +30,7 @@ using reference_structs::device;
 using reference_structs::account;
 using reference_structs::header;
 using reference_structs::line;
+using reference_structs::loop;
 using reference_structs::node;
 using reference_structs::person;
 using reference_structs::reading;
@@ -277,24 +278,13 @@ TEST_CASE("doc reference structs: CBOR_DEFINE_TYPE")
 }
 
 
-namespace reference_cycles
-{
-
-struct loop {
-    loop *self;
-};
-
-} // namespace reference_cycles
-
-CBOR_DEFINE_TYPE_MEMBERS(reference_cycles::loop, cbor::untagged, self);
-
 // structs.hpp, snippet encode_cycles: a node that points to itself is one object under tag 28, and its pointer is a
 // tag 29 with the index 0. Both forms write the same bytes. The test exists so that the snippet of both entries of
 // cbor::encode_cycles compiles and gives the values that its comments state.
 TEST_CASE("doc reference structs: encode_cycles")
 {
     // [encode_cycles]
-    reference_cycles::loop self{nullptr};
+    loop self{nullptr};
     self.self = &self;
     auto const bytes = cbor::encode_cycles(self);  // 28({"self": 29(0)})
     std::string out;
