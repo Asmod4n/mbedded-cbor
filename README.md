@@ -243,7 +243,7 @@ The library is header-only. Add `include/` to the include path of your build:
 
 ```sh
 g++-16 -std=c++26 -freflection -I mbedded-cbor/include app.cpp
-clang++ -std=c++23 -I mbedded-cbor/include -I mbedded-cbor/third_party/boost_pfr/include app.cpp
+clang++ -std=c++23 -I mbedded-cbor/include -isystem mbedded-cbor/third_party/boost_pfr/include app.cpp
 ```
 
 ```cpp

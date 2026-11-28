@@ -36,6 +36,9 @@ jobs:
           else
             base=$BEFORE
           fi
+          if [ "$base" = "$(git rev-parse HEAD)" ] || ! git cat-file -e "$base^{commit}"; then
+            base=$(git hash-object -t tree /dev/null)
+          fi
           files=$(bash .github/code_changed.sh "$base" HEAD)
           printf '%s\n' "$files"
           if [ -n "$files" ]; then echo code=true >> "$GITHUB_OUTPUT"; else echo code=false >> "$GITHUB_OUTPUT"; fi

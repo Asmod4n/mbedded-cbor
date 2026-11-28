@@ -1,5 +1,11 @@
 cmake_minimum_required(VERSION 3.25)
 project(mbedded-cbor VERSION 0.9.0 LANGUAGES CXX)
+file(STRINGS include/cbor/version.hpp cbor_version_lines REGEX "^#define CBOR_VERSION_(MAJOR|MINOR|PATCH) ")
+string(REGEX REPLACE "#define CBOR_VERSION_[A-Z]+ ([0-9]+);?" "\\1." cbor_header_version "${cbor_version_lines}")
+string(REGEX REPLACE "\\.$" "" cbor_header_version "${cbor_header_version}")
+if(NOT cbor_header_version STREQUAL PROJECT_VERSION)
+	message(FATAL_ERROR "include/cbor/version.hpp gives ${cbor_header_version} and project() gives ${PROJECT_VERSION}")
+endif()
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)

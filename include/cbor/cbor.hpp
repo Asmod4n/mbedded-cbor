@@ -4,6 +4,7 @@
  */
 #pragma once
 
+#include "version.hpp"
 #include "error.hpp"
 #include "rfc8949.hpp"
 #include "rfc2781.hpp"
