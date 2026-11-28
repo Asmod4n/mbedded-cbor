@@ -5,6 +5,8 @@
  */
 #pragma once
 
+#include "error.hpp"
+
 #include <cstdint>
 #include <limits>
 

@@ -4,6 +4,8 @@
 // https://www.rfc-editor.org/rfc/rfc9581#section-3
 #pragma once
 
+#include "error.hpp"
+
 #include <cstdint>
 
 namespace cbor

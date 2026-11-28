@@ -3,6 +3,8 @@
 // https://www.rfc-editor.org/rfc/rfc8943#section-2.1
 #pragma once
 
+#include "error.hpp"
+
 #include <cstdint>
 
 namespace cbor

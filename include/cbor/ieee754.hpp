@@ -3,6 +3,8 @@
 // https://www.rfc-editor.org/rfc/rfc8949#appendix-D
 #pragma once
 
+#include "error.hpp"
+
 #include <bit>
 #include <cstdint>
 #include <limits>

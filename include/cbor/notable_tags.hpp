@@ -4,6 +4,8 @@
 // https://datatracker.ietf.org/doc/html/draft-bormann-cbor-notable-tags-12#section-10.2
 #pragma once
 
+#include "error.hpp"
+
 #include <cstdint>
 
 namespace cbor

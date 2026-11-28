@@ -7,6 +7,8 @@
  */
 #pragma once
 
+#include "error.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cstddef>

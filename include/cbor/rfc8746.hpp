@@ -3,6 +3,8 @@
 // https://www.rfc-editor.org/rfc/rfc8746#section-2
 #pragma once
 
+#include "error.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <span>

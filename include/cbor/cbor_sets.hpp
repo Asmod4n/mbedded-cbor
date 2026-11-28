@@ -3,6 +3,8 @@
 // https://github.com/input-output-hk/cbor-sets-spec/blob/master/CBOR_SETS.md
 #pragma once
 
+#include "error.hpp"
+
 #include <cstdint>
 
 namespace cbor

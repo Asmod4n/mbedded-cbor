@@ -9,6 +9,8 @@
  */
 #pragma once
 
+#include "error.hpp"
+
 #include <concepts>
 #include <cstddef>
 #include <cstdint>

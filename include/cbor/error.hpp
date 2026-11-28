@@ -2,9 +2,14 @@
  * @file
  * Gives cbor::error, the error codes of the library, and their
  * std::error_category. Maps four codes to std::errc conditions.
- * Stops the build with g++ older than 15 and with the frontend of MSVC.
+ * Stops the build below C++23, with g++ older than 15 and with the frontend of MSVC.
+ * Each header of the library except version.hpp includes it.
  */
 #pragma once
+
+#if __cplusplus < 202302L && (!defined(_MSVC_LANG) || _MSVC_LANG < 202302L)
+#error "mbedded-cbor needs C++23 or later"
+#endif
 
 #if defined(__GNUC__) && !defined(__clang__) && __GNUC__ < 15
 #error "mbedded-cbor needs g++ 15 or later"

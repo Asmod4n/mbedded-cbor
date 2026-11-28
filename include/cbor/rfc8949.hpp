@@ -7,6 +7,8 @@
  */
 #pragma once
 
+#include "error.hpp"
+
 #include "path.hpp"
 
 #include <cstddef>

@@ -5,6 +5,8 @@
 // https://datatracker.ietf.org/doc/html/draft-ietf-cbor-packed-19
 #pragma once
 
+#include "error.hpp"
+
 #include <cstddef>
 #include <cstdint>
 
