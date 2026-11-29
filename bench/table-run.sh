@@ -19,9 +19,11 @@ std_of() {
 }
 
 compile() {
-	local cxx=$1 arm=$2 op=${2%_AA} log=$dir/log/$1.$2.log
+	local cxx=$1 arm=$2 log=$dir/log/$1.$2.log op=${2%@*} tree=
+	op=${op%_AA}
+	[ "$arm" = "${arm#*@}" ] || tree=/ref/${arm#*@}
 	if "$cxx" $(std_of "$cxx") $flags $(warnings_for "$cxx") -DDS_CARS -DOP_$op -DCARS_JSON="\"/bench/cars.json\"" \
-		-DDOC_PATH="\"/bench/docs/cars.cbor\"" -I/include -isystem "$dir/gen" /bench/compare.cpp \
+		-DDOC_PATH="\"/bench/docs/cars.cbor\"" -I"$tree/include" -isystem "$dir/gen" "$tree/bench/compare.cpp" \
 		"$dir/gen/carsales.capnp.$cxx.o" -lcapnp -lkj -lflatbuffers -ltinycbor -lbenchmark -lpthread \
 		-o "$dir/bin/$cxx.$arm" > "$log" 2>&1; then
 		rm -f "${log:?}"
@@ -38,7 +40,7 @@ build() {
 	capnp compile -oc++:"$dir/gen" --src-prefix=/bench /bench/carsales.capnp
 	for cxx in $compilers; do
 		"$cxx" $(std_of "$cxx") $flags -isystem "$dir/gen" -c "$dir/gen/carsales.capnp.c++" -o "$dir/gen/carsales.capnp.$cxx.o"
-		for arm in $arms; do
+		for arm in $arms $(for r in ${REFS:-}; do for a in ${REF_ARMS:-}; do echo "$a@$r"; done; done); do
 			spawn compile "$cxx" "$arm"
 		done
 	done

@@ -6,7 +6,9 @@
 # usage: bench/kinds-table.sh, on the host. It builds and measures in podman, in the image of
 # containers/debian-sid-bench.Containerfile.
 # Variables: ROUNDS (5), MIN_TIME (3s), COMPILERS ("g++-16 clang++-23"), ARMS (every arm), RESULTS_DIR
-# (bench/results), CBOR_BUILD_ROOT, BENCH_IMAGE.
+# (bench/results), CBOR_BUILD_ROOT, BENCH_IMAGE. REF_TREES=<dir> holds <name>/ (include, bench/compare.cpp and
+# test/owned_copy.hpp of an earlier commit) and <name>.id (that commit); each arm of REF_ARMS is built from each
+# <name>/ too, as the arm <arm>@<name>, and runs in the same rounds.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(dirname "$here")
@@ -29,7 +31,15 @@ run=$root/kinds/$stamp
 mkdir -p "$run/out"
 trap 'rm -rf "${run:?}"' EXIT
 commit=$(name_bench_commit "$repo" include bench cmake test/owned_copy.hpp)
+refs= ref_mounts=() ref_ids=
+for t in ${REF_TREES:+"$REF_TREES"/*.id}; do
+	name=$(basename "$t" .id)
+	refs="$refs $name"
+	ref_ids="$ref_ids $name=$(cat "$t")"
+	ref_mounts+=(-v "$REF_TREES/$name":/ref/"$name":ro)
+done
 build_and_measure_in_container "$image" "$run" table-run.sh -v "$repo/include":/include:ro \
-	-v "$repo/test/owned_copy.hpp":/test/owned_copy.hpp:ro -e ARMS="$arms" \
+	-v "$repo/test/owned_copy.hpp":/test/owned_copy.hpp:ro "${ref_mounts[@]}" -e REFS="$refs" \
+	-e REF_ARMS="${REF_ARMS:-MB_READ}" -e ARMS="$arms" \
 	-e COMPILERS="${COMPILERS:-}" -e ROUNDS="${ROUNDS:-5}" -e MIN_TIME="${MIN_TIME:-3s}"
-python3 -I "$here/kinds-table.py" "$run" "$RESULTS_DIR/kinds-$stamp.json" "$commit" "$field" "$whole" "$write"
+python3 -I "$here/kinds-table.py" "$run" "$RESULTS_DIR/kinds-$stamp.json" "$commit" "$field" "$whole" "$write" "$ref_ids"
