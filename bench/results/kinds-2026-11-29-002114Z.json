@@ -1,0 +1,228 @@
+{
+ "what": "kinds table: carsales (bench/cars.json), bench/compare.cpp, bench/kinds-table.sh",
+ "context": {
+  "resolved_march": "graniterapids",
+  "compilers": [
+   "g++-16 (Debian 16.2.0-5) 16.2.0"
+  ],
+  "binaries": {
+   "g++-16.FB_READ_V": {
+    "binary": "g++-16.FB_READ_V",
+    "comment": "String dump of section '.comment':\n  [     0]  GCC: (Debian 16.2.0-5) 16.2.0",
+    "libraries": {
+     "libbenchmark.so.1.9.1": "/usr/lib/x86_64-linux-gnu/libbenchmark.so.1.9.1",
+     "libstdc++.so.6": "/usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.36",
+     "libc.so.6": "/usr/lib/x86_64-linux-gnu/libc.so.6",
+     "libm.so.6": "/usr/lib/x86_64-linux-gnu/libm.so.6"
+    }
+   }
+  },
+  "libc": "ldd (Debian GLIBC 2.43-7) 2.43",
+  "level_two_cache": "2048K",
+  "kernel": "6.18.44-fc-v880",
+  "scheduler": "no sched_ext state (kernel default)",
+  "virtualization": "docker ",
+  "host_in_container": "no",
+  "host_user": "root 0",
+  "container": "podman compiler, user 65534, network none",
+  "cpu": {
+   "model": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+   "flags_sha256": "15c549c6abba3b2839f5ae941760c3918e8f639fb0814cefc6050e97d8593430",
+   "cpus": 4,
+   "l3": "516096K"
+  },
+  "uid": 65534,
+  "priority": "nice -10 granted",
+  "threads": 1,
+  "pinned": false,
+  "cpu_left_to_the_machine": "each bench process is single-threaded on 4 cpus",
+  "gate_before_build": [
+   "gate: vmstat 1 5",
+   "procs -----------memory---------- ---swap-- -----io---- -system-- -------cpu-------",
+   " r  b   swpd   free   buff  cache   si   so    bi    bo   in   cs us sy id wa st gu",
+   " 0  0      0 15422196  24860 711760    0    0  1414   288  364    0  3  0 93  4  0  0",
+   " 0  0      0 15423480  24860 711940    0    0     0     0  192  148  0  0 100  0  0  0",
+   " 0  0      0 15423228  24860 711940    0    0     0   132  613  792  2  0 98  0  0  0",
+   " 0  0      0 15423228  24860 711944    0    0     0     0  171  178  0  0 100  0  0  0",
+   " 0  0      0 15423228  24860 711944    0    0     0     0  507  632  1  0 99  0  0  0",
+   "gate: ps --sort=-pcpu (top 7)",
+   "  PID USER     %CPU  NI COMMAND",
+   "  104 root      2.2   0 claude",
+   "    1 root      0.0   0 process_api",
+   "   21 root      0.0   - migration/1",
+   "   26 root      0.0   - migration/2",
+   "   31 root      0.0   - migration/3",
+   "   95 root      0.0   0 environment-man",
+   "   42 root      0.0   0 kworker/u16:1-events_unbound",
+   "gate: busy 0.8% of all cpus (limit 10%), steal 0.0%, iowait 0.0%: idle enough"
+  ],
+  "gate_before_runs": [
+   "gate: vmstat 1 5",
+   "procs -----------memory---------- ---swap-- -----io---- -system-- -------cpu-------",
+   " r  b   swpd   free   buff  cache   si   so    bi    bo   in   cs us sy id wa st gu",
+   " 0  0      0 15333044  25292 718488    0    0  1367   298  385    0  5  0 91  4  0  0",
+   " 0  0      0 15334884  25292 718076    0    0     0     0  156  159  0  0 100  0  0  0",
+   " 0  0      0 15344840  25296 718076    0    0     4    48  229  233  0  0 100  0  0  0",
+   " 0  0      0 15346648  25296 718076    0    0     0     0  123  125  0  0 100  0  0  0",
+   " 0  0      0 15362776  25296 718076    0    0     0     0  127  142  0  0 100  0  0  0",
+   "gate: ps --sort=-pcpu (top 7)",
+   "  PID USER     %CPU  NI COMMAND",
+   "  104 root      2.1   0 claude",
+   "    1 root      0.0   0 process_api",
+   "   21 root      0.0   - migration/1",
+   "   26 root      0.0   - migration/2",
+   "   31 root      0.0   - migration/3",
+   "   95 root      0.0   0 environment-man",
+   "   42 root      0.0   0 kworker/u16:1-kvfree_rcu_reclaim",
+   "gate: busy 0.0% of all cpus (limit 10%), steal 0.0%, iowait 0.0%: idle enough"
+  ],
+  "steal_limit_percent": 3,
+  "rounds_detail": [
+   {
+    "round": 1,
+    "attempt": 1,
+    "wall_s": 11.017656087875366,
+    "kept": true,
+    "steal_percent_of_cpu_time": 0.13627072450601863
+   },
+   {
+    "round": 2,
+    "attempt": 2,
+    "wall_s": 9.948852062225342,
+    "kept": true,
+    "steal_percent_of_cpu_time": 0.12565971349585323
+   },
+   {
+    "round": 3,
+    "attempt": 3,
+    "wall_s": 10.803183794021606,
+    "kept": true,
+    "steal_percent_of_cpu_time": 0.13869625520110956
+   },
+   {
+    "round": 4,
+    "attempt": 4,
+    "wall_s": 10.878067970275879,
+    "kept": true,
+    "steal_percent_of_cpu_time": 0.06888633754305395
+   },
+   {
+    "round": 5,
+    "attempt": 5,
+    "wall_s": 9.7203369140625,
+    "kept": true,
+    "steal_percent_of_cpu_time": 0.1285016705217168
+   }
+  ],
+  "failed": [],
+  "stderr_of_runs": "",
+  "packages": [
+   "libbenchmark-dev 1.9.1-1+b2",
+   "libc6 2.43-7",
+   "libcapnp-dev 1.5.0-2",
+   "libflatbuffers-dev 23.5.26+dfsg-4+b2",
+   "libjsoncons-dev 1.5.0-2",
+   "libstdc++6 16.2.0-5",
+   "libtinycbor-dev 7.0-1"
+  ],
+  "flags": "-O2 -march=native -falign-functions=64 -falign-loops=64 -fPIE -pie -DNDEBUG",
+  "rounds": 5,
+  "min_time": "1s",
+  "warnings": {
+   "g++-16": "-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion -Wold-style-cast -Werror -Wnull-dereference "
+  },
+  "commit": "8ab3646ab3b5852f1c00ddc4b23cfaed45052cc7",
+  "reference_trees": {
+   "a5be461f": "a5be461f5ddf7142745be2f8e96f4e60f4a0a5dd",
+   "d7dc330b": "d7dc330b2c70c74b42ecedfa043245dd266a9c13"
+  }
+ },
+ "results": {
+  "g++-16.FB_READ_V": {
+   "unit": "ns",
+   "repetitions": [
+    68244.93134049626,
+    66028.67195100013,
+    66151.1466091029,
+    63249.4754849758,
+    63082.998547634015
+   ],
+   "median": 66028.67195100013,
+   "spread": 0.08182763837651863,
+   "check": 33191310.68737028,
+   "expected": 33191310.68737028,
+   "bytes_written": 0,
+   "bytes_plain": 440957,
+   "bytes_packed": 155856
+  },
+  "g++-16.MB_READ": {
+   "unit": "ns",
+   "repetitions": [
+    89620.05298880748,
+    96431.67746629579,
+    84554.72109003949,
+    81638.66432896003,
+    90190.50362204455
+   ],
+   "median": 89620.05298880748,
+   "spread": 0.18120106764275135,
+   "check": 33191310.68737028,
+   "expected": 33191310.68737028,
+   "bytes_written": 0,
+   "bytes_plain": 440957,
+   "bytes_packed": 155856
+  },
+  "g++-16.MB_READ@a5be461f": {
+   "unit": "ns",
+   "repetitions": [
+    56060.82614538141,
+    54920.881101864885,
+    57367.22691099479,
+    57952.186446812346,
+    56855.023155384624
+   ],
+   "median": 56855.023155384624,
+   "spread": 0.05519404066597411,
+   "check": 33191310.68737028,
+   "expected": 33191310.68737028,
+   "bytes_written": 0,
+   "bytes_plain": 440957,
+   "bytes_packed": 155849
+  },
+  "g++-16.MB_READ@d7dc330b": {
+   "unit": "ns",
+   "repetitions": [
+    44674.06358630483,
+    41614.779158579244,
+    42337.004927883725,
+    44425.12164069383,
+    42295.18886141488
+   ],
+   "median": 42337.004927883725,
+   "spread": 0.07351437372928826,
+   "check": 33191310.68737028,
+   "expected": 33191310.68737028,
+   "bytes_written": 0,
+   "bytes_plain": 440957,
+   "bytes_packed": 155849
+  },
+  "g++-16.MB_READ_AA": {
+   "unit": "ns",
+   "repetitions": [
+    83482.12691082034,
+    87437.72809441107,
+    81742.29575010085,
+    84822.58442243618,
+    81824.58255324095
+   ],
+   "median": 83482.12691082034,
+   "spread": 0.06967546350450027,
+   "check": 33191310.68737028,
+   "expected": 33191310.68737028,
+   "bytes_written": 0,
+   "bytes_plain": 440957,
+   "bytes_packed": 155856
+  }
+ },
+ "check_failures": []
+}
