@@ -1455,13 +1455,9 @@ static double op()
     benchmark::DoNotOptimize(out.data());
     return double(out.size());
 #elif defined(OP_NATIVE_READ)
-    T const *l = native_source;
-    benchmark::DoNotOptimize(l);
-    return sum(*l);
+    return sum(*native_source);
 #elif defined(OP_MEMORY_READ)
-    char const *bytes = msg.data();
-    benchmark::DoNotOptimize(bytes);
-    return bytes_sum(std::string_view(bytes, msg.size()));
+    return bytes_sum(msg);
 #elif defined(OP_JC_STRUCT_FIELD)
     return double(jsoncons::cbor::decode_cbor<JcLot>(*plain).cars[500].engine.cc);
 #elif defined(OP_JC_STRUCT_READ)
