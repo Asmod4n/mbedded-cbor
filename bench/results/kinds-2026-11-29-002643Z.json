@@ -1,0 +1,408 @@
+{
+ "what": "kinds table: carsales (bench/cars.json), bench/compare.cpp, bench/kinds-table.sh",
+ "context": {
+  "resolved_march": "graniterapids",
+  "compilers": [
+   "g++-16 (Debian 16.2.0-5) 16.2.0"
+  ],
+  "binaries": {
+   "g++-16.FB_READ_V": {
+    "binary": "g++-16.FB_READ_V",
+    "comment": "String dump of section '.comment':\n  [     0]  GCC: (Debian 16.2.0-5) 16.2.0",
+    "libraries": {
+     "libbenchmark.so.1.9.1": "/usr/lib/x86_64-linux-gnu/libbenchmark.so.1.9.1",
+     "libstdc++.so.6": "/usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.36",
+     "libc.so.6": "/usr/lib/x86_64-linux-gnu/libc.so.6",
+     "libm.so.6": "/usr/lib/x86_64-linux-gnu/libm.so.6"
+    }
+   }
+  },
+  "libc": "ldd (Debian GLIBC 2.43-7) 2.43",
+  "level_two_cache": "2048K",
+  "kernel": "6.18.44-fc-v880",
+  "scheduler": "no sched_ext state (kernel default)",
+  "virtualization": "docker ",
+  "host_in_container": "no",
+  "host_user": "root 0",
+  "container": "podman compiler, user 65534, network none",
+  "cpu": {
+   "model": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+   "flags_sha256": "15c549c6abba3b2839f5ae941760c3918e8f639fb0814cefc6050e97d8593430",
+   "cpus": 4,
+   "l3": "516096K"
+  },
+  "uid": 65534,
+  "priority": "nice -10 granted",
+  "threads": 1,
+  "pinned": false,
+  "cpu_left_to_the_machine": "each bench process is single-threaded on 4 cpus",
+  "gate_before_build": [
+   "gate: vmstat 1 5",
+   "procs -----------memory---------- ---swap-- -----io---- -system-- -------cpu-------",
+   " r  b   swpd   free   buff  cache   si   so    bi    bo   in   cs us sy id wa st gu",
+   " 0  0      0 15359880  30732 769792    0    0   945   245  431    0 12  1 85  3  0  0",
+   " 0  0      0 15363376  30732 770256    0    0     0     0  118   91  0  0 100  0  0  0",
+   " 0  0      0 15366256  30732 770256    0    0     0   576   94   87  0  0 100  0  0  0",
+   " 0  0      0 15366508  30732 770256    0    0     0     0  167  180  0  0 100  0  0  0",
+   " 0  0      0 15366508  30732 770256    0    0     0    72  100  112  0  0 100  0  0  0",
+   "gate: ps --sort=-pcpu (top 7)",
+   "  PID USER     %CPU  NI COMMAND",
+   "  104 root      1.7   0 claude",
+   " 3472 root      0.2   0 bash",
+   "    1 root      0.0   0 process_api",
+   "   95 root      0.0   0 environment-man",
+   "   21 root      0.0   - migration/1",
+   "   26 root      0.0   - migration/2",
+   "   31 root      0.0   - migration/3",
+   "gate: busy 0.0% of all cpus (limit 10%), steal 0.0%, iowait 0.0%: idle enough"
+  ],
+  "gate_before_runs": [
+   "gate: vmstat 1 5",
+   "procs -----------memory---------- ---swap-- -----io---- -system-- -------cpu-------",
+   " r  b   swpd   free   buff  cache   si   so    bi    bo   in   cs us sy id wa st gu",
+   " 2  0      0 15158640  30760 775128    0    0   898   270  459    0 15  1 81  3  0  0",
+   " 0  0      0 15195680  30760 774752    0    0     0     0  173  173  0  0 100  0  0  0",
+   " 0  0      0 15218092  30760 774752    0    0     0   480  177  180  0  0 100  0  0  0",
+   " 0  0      0 15233712  30760 774752    0    0     0   240  112  123  0  0 100  0  0  0",
+   " 1  0      0 15248848  30760 774752    0    0     0     0  255  375  0  0 100  0  0  0",
+   "gate: ps --sort=-pcpu (top 7)",
+   "  PID USER     %CPU  NI COMMAND",
+   "  104 root      1.7   0 claude",
+   "    1 root      0.0   0 process_api",
+   "   95 root      0.0   0 environment-man",
+   "   21 root      0.0   - migration/1",
+   "   26 root      0.0   - migration/2",
+   "   31 root      0.0   - migration/3",
+   "   42 root      0.0   0 kworker/u16:1-ext4-rsv-conversion",
+   "gate: busy 0.0% of all cpus (limit 10%), steal 0.0%, iowait 0.0%: idle enough"
+  ],
+  "steal_limit_percent": 3,
+  "rounds_detail": [
+   {
+    "round": 1,
+    "attempt": 1,
+    "wall_s": 31.516703844070435,
+    "kept": true,
+    "steal_percent_of_cpu_time": 0.08722543810958687
+   },
+   {
+    "round": 2,
+    "attempt": 2,
+    "wall_s": 31.579195022583008,
+    "kept": true,
+    "steal_percent_of_cpu_time": 0.13462147608489072
+   },
+   {
+    "round": 3,
+    "attempt": 3,
+    "wall_s": 31.696125030517578,
+    "kept": true,
+    "steal_percent_of_cpu_time": 0.06310641318924036
+   },
+   {
+    "round": 4,
+    "attempt": 4,
+    "wall_s": 31.199267148971558,
+    "kept": true,
+    "steal_percent_of_cpu_time": 0.10420841683366733
+   },
+   {
+    "round": 5,
+    "attempt": 5,
+    "wall_s": 31.537612915039062,
+    "kept": true,
+    "steal_percent_of_cpu_time": 0.07927070947284978
+   }
+  ],
+  "failed": [],
+  "stderr_of_runs": "",
+  "packages": [
+   "libbenchmark-dev 1.9.1-1+b2",
+   "libc6 2.43-7",
+   "libcapnp-dev 1.5.0-2",
+   "libflatbuffers-dev 23.5.26+dfsg-4+b2",
+   "libjsoncons-dev 1.5.0-2",
+   "libstdc++6 16.2.0-5",
+   "libtinycbor-dev 7.0-1"
+  ],
+  "flags": "-O2 -march=native -falign-functions=64 -falign-loops=64 -fPIE -pie -DNDEBUG",
+  "rounds": 5,
+  "min_time": "1s",
+  "warnings": {
+   "g++-16": "-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion -Wold-style-cast -Werror -Wnull-dereference "
+  },
+  "commit": "e4d05d039ed89a71542aff43d3218fbf979c7cb9",
+  "reference_trees": {
+   "08625944": "08625944dd60005b9310f3fbc11d5b5d23831029",
+   "1e4a6e68": "1e4a6e681a35efb7a5ae153a0d8b13daa32dc56e",
+   "281ecb18": "281ecb187352519c76def318d001576f777cfc1f",
+   "4a791203": "4a791203719b77330949de309de98258eebe15d1",
+   "70d8cdfa": "70d8cdfa420e404928f9e9d14cf95bf3deb17b1d",
+   "a55bc492": "a55bc492bd95f914bfda4b5c8fad556899d83e53",
+   "bf4f7cbd": "bf4f7cbd925616427b1b4cea746d45d8167327a4",
+   "c86f6226": "c86f62264fb8c044061af85a11aa56667aa96a17",
+   "da4984da": "da4984da60db239817d6c247b52b3e30dfd2acf5",
+   "e23e5902": "e23e5902886329c0236b7fa76b077097766181cd",
+   "e6800f93": "e6800f930c8d1f78e64f2475e974701750b75081",
+   "f4fa42d7": "f4fa42d79a28d7fbf643885b8323920c20522ee7"
+  }
+ },
+ "results": {
+  "g++-16.FB_READ_V": {
+   "unit": "ns",
+   "repetitions": [
+    63761.18231038936,
+    62888.23500403347,
+    65959.46744860394,
+    61729.16665921567,
+    65246.12785541155
+   ],
+   "median": 63761.18231038936,
+   "spread": 0.06853001617115995,
+   "check": 33191310.68737028,
+   "expected": 33191310.68737028,
+   "bytes_written": 0,
+   "bytes_plain": 440957,
+   "bytes_packed": 155856
+  },
+  "g++-16.MB_READ": {
+   "unit": "ns",
+   "repetitions": [
+    83790.59196866637,
+    88145.1350638497,
+    80629.88585593158,
+    84300.48443046716,
+    80145.12300446918
+   ],
+   "median": 83790.59196866637,
+   "spread": 0.09981907519106814,
+   "check": 33191310.68737028,
+   "expected": 33191310.68737028,
+   "bytes_written": 0,
+   "bytes_plain": 440957,
+   "bytes_packed": 155856
+  },
+  "g++-16.MB_READ@08625944": {
+   "unit": "ns",
+   "repetitions": [
+    43272.042238449845,
+    41321.72792738229,
+    42921.674083846425,
+    42828.04992752457,
+    43517.203856989
+   ],
+   "median": 42921.674083846425,
+   "spread": 0.0531312711187919,
+   "check": 33191310.68737028,
+   "expected": 33191310.68737028,
+   "bytes_written": 0,
+   "bytes_plain": 440957,
+   "bytes_packed": 155849
+  },
+  "g++-16.MB_READ@1e4a6e68": {
+   "unit": "ns",
+   "repetitions": [
+    54089.256022470996,
+    56834.24981791769,
+    57480.09828132828,
+    54193.470536199,
+    55108.1424348715
+   ],
+   "median": 55108.1424348715,
+   "spread": 0.06268975593690151,
+   "check": 33191310.68737028,
+   "expected": 33191310.68737028,
+   "bytes_written": 0,
+   "bytes_plain": 440957,
+   "bytes_packed": 155849
+  },
+  "g++-16.MB_READ@281ecb18": {
+   "unit": "ns",
+   "repetitions": [
+    56269.15138112943,
+    55909.86108707422,
+    56415.03082286614,
+    53890.193225375406,
+    56661.98521692306
+   ],
+   "median": 56269.15138112943,
+   "spread": 0.05143407038745762,
+   "check": 33191310.68737028,
+   "expected": 33191310.68737028,
+   "bytes_written": 0,
+   "bytes_plain": 440957,
+   "bytes_packed": 155849
+  },
+  "g++-16.MB_READ@4a791203": {
+   "unit": "ns",
+   "repetitions": [
+    64675.15766622686,
+    69042.65152705052,
+    66171.44451469809,
+    63058.02505452248,
+    66796.12952586876
+   ],
+   "median": 66171.44451469809,
+   "spread": 0.09490665886464877,
+   "check": 33191310.68737028,
+   "expected": 33191310.68737028,
+   "bytes_written": 0,
+   "bytes_plain": 440957,
+   "bytes_packed": 155856
+  },
+  "g++-16.MB_READ@70d8cdfa": {
+   "unit": "ns",
+   "repetitions": [
+    60127.84192217457,
+    55912.33376123233,
+    54394.95251759152,
+    55851.11270415911,
+    56377.75487162791
+   ],
+   "median": 55912.33376123233,
+   "spread": 0.10539377532738947,
+   "check": 33191310.68737028,
+   "expected": 33191310.68737028,
+   "bytes_written": 0,
+   "bytes_plain": 440957,
+   "bytes_packed": 155849
+  },
+  "g++-16.MB_READ@a55bc492": {
+   "unit": "ns",
+   "repetitions": [
+    45068.452824693195,
+    46957.82858489062,
+    48001.49475052054,
+    44210.946720130814,
+    44536.82306144663
+   ],
+   "median": 45068.452824693195,
+   "spread": 0.08573777110870506,
+   "check": 33191310.68737028,
+   "expected": 33191310.68737028,
+   "bytes_written": 0,
+   "bytes_plain": 440957,
+   "bytes_packed": 155849
+  },
+  "g++-16.MB_READ@bf4f7cbd": {
+   "unit": "ns",
+   "repetitions": [
+    62635.45533669377,
+    67791.46829871851,
+    63027.19280965269,
+    61556.40381817443,
+    63330.61853307367
+   ],
+   "median": 63027.19280965269,
+   "spread": 0.10129026541188524,
+   "check": 33191310.68737028,
+   "expected": 33191310.68737028,
+   "bytes_written": 0,
+   "bytes_plain": 440957,
+   "bytes_packed": 155856
+  },
+  "g++-16.MB_READ@c86f6226": {
+   "unit": "ns",
+   "repetitions": [
+    63238.274046210456,
+    61224.590538121236,
+    61820.27214939896,
+    61179.3641768384,
+    65728.91871068365
+   ],
+   "median": 61820.27214939896,
+   "spread": 0.07436420098605145,
+   "check": 33191310.68737028,
+   "expected": 33191310.68737028,
+   "bytes_written": 0,
+   "bytes_plain": 440957,
+   "bytes_packed": 155856
+  },
+  "g++-16.MB_READ@da4984da": {
+   "unit": "ns",
+   "repetitions": [
+    64367.764657192834,
+    69836.52097699838,
+    61287.26458562846,
+    64149.2653627438,
+    65020.20593297874
+   ],
+   "median": 64367.764657192834,
+   "spread": 0.13949482733766305,
+   "check": 33191310.68737028,
+   "expected": 33191310.68737028,
+   "bytes_written": 0,
+   "bytes_plain": 440957,
+   "bytes_packed": 155856
+  },
+  "g++-16.MB_READ@e23e5902": {
+   "unit": "ns",
+   "repetitions": [
+    65756.60646773272,
+    64945.83917307416,
+    63092.0806085403,
+    63126.10378168619,
+    61938.180359492326
+   ],
+   "median": 63126.10378168619,
+   "spread": 0.061648987523980514,
+   "check": 33191310.68737028,
+   "expected": 33191310.68737028,
+   "bytes_written": 0,
+   "bytes_plain": 440957,
+   "bytes_packed": 155856
+  },
+  "g++-16.MB_READ@e6800f93": {
+   "unit": "ns",
+   "repetitions": [
+    45675.84756077196,
+    46226.56544379557,
+    44178.340181285435,
+    45379.7957544249,
+    44843.14718202342
+   ],
+   "median": 45379.7957544249,
+   "spread": 0.04636265767580361,
+   "check": 33191310.68737028,
+   "expected": 33191310.68737028,
+   "bytes_written": 0,
+   "bytes_plain": 440957,
+   "bytes_packed": 155849
+  },
+  "g++-16.MB_READ@f4fa42d7": {
+   "unit": "ns",
+   "repetitions": [
+    58825.73612643997,
+    54391.456934365655,
+    54993.79665638906,
+    55007.44415137648,
+    54311.15869966672
+   ],
+   "median": 54993.79665638906,
+   "spread": 0.08312430695390338,
+   "check": 33191310.68737028,
+   "expected": 33191310.68737028,
+   "bytes_written": 0,
+   "bytes_plain": 440957,
+   "bytes_packed": 155849
+  },
+  "g++-16.MB_READ_AA": {
+   "unit": "ns",
+   "repetitions": [
+    81168.28093916718,
+    81166.08453154407,
+    80889.05766971972,
+    91482.75385261678,
+    84135.30241698932
+   ],
+   "median": 81168.28093916718,
+   "spread": 0.13096575096909224,
+   "check": 33191310.68737028,
+   "expected": 33191310.68737028,
+   "bytes_written": 0,
+   "bytes_plain": 440957,
+   "bytes_packed": 155856
+  }
+ },
+ "check_failures": []
+}
