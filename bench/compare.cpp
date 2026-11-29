@@ -1343,6 +1343,9 @@ static double cp_field()
 #if defined(OP_MB_ENCODE) || defined(OP_FB_ENCODE) || defined(OP_CP_ENCODE) || defined(OP_STRUCTS_ENCODE)
 static T const *encoded_source;
 #endif
+#if defined(OP_NATIVE_READ)
+static T const *native_source;
+#endif
 static double op()
 {
 #if defined(OP_MB_ENCODE)
@@ -1451,6 +1454,14 @@ static double op()
     jsoncons::cbor::encode_cbor(jc_item_source, out);
     benchmark::DoNotOptimize(out.data());
     return double(out.size());
+#elif defined(OP_NATIVE_READ)
+    T const *l = native_source;
+    benchmark::DoNotOptimize(l);
+    return sum(*l);
+#elif defined(OP_MEMORY_READ)
+    char const *bytes = msg.data();
+    benchmark::DoNotOptimize(bytes);
+    return bytes_sum(std::string_view(bytes, msg.size()));
 #elif defined(OP_JC_STRUCT_FIELD)
     return double(jsoncons::cbor::decode_cbor<JcLot>(*plain).cars[500].engine.cc);
 #elif defined(OP_JC_STRUCT_READ)
@@ -1525,6 +1536,9 @@ int main(int argc, char **argv)
 #if defined(OP_MB_ENCODE) || defined(OP_FB_ENCODE) || defined(OP_CP_ENCODE) || defined(OP_STRUCTS_ENCODE)
     encoded_source = &data;
 #endif
+#if defined(OP_NATIVE_READ)
+    native_source = &data;
+#endif
     if (!S::encode(msg, data)) std::abort();
     held = std::make_shared<std::string const>(msg);
 #if defined(DS_CARS)
@@ -1551,6 +1565,9 @@ int main(int argc, char **argv)
     benchmark::AddCustomContext("bytes_written", std::to_string(written_bytes));
     benchmark::AddCustomContext("check_source", [] { char t[64]; std::snprintf(t, sizeof t, "%.17g", sum(data)); return std::string(t); }());
     benchmark::AddCustomContext("bytes_mb", std::to_string(msg.size()));
+#if defined(OP_MEMORY_READ)
+    benchmark::AddCustomContext("check_expected", [] { char t[64]; std::snprintf(t, sizeof t, "%.17g", bytes_sum(msg)); return std::string(t); }());
+#endif
     benchmark::AddCustomContext("bytes_fb", std::to_string(fbmsg.size()));
     benchmark::AddCustomContext("bytes_cp", std::to_string(cpmsg.size() * 8));
     benchmark::RegisterBenchmark("op", run);

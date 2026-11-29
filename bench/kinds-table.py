@@ -30,7 +30,7 @@ res = {}
 for b, v in sorted(runs.items()):
     c = checks[b]
     arm = b.split(".", 1)[1].split("@", 1)[0]
-    want = float(c["check_field"]) if arm in field.split() else float(c["check_source"])
+    want = float(c["check_expected"] if "check_expected" in c else c["check_field"] if arm in field.split() else c["check_source"])
     got = float(c["check"])
     if abs(got - want) > check_relative_tolerance * abs(want):
         bad.append(f"{b}: check {got!r}, expected {want!r}")
