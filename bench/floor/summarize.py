@@ -1,0 +1,217 @@
+# Writes the one result file of a run of bench/floor/run.sh, and prints its table.
+# Reads the run directory: the output of Google Benchmark of each arm in each kept round, the check of each arm, the
+# rounds, the gates and the context. Computes, for each row, the median and the spread of each arm, the floor (the
+# lowest median of the arms with no check), how far each arm is above the floor, the A/A noise (the two builds of the
+# library arm) and whether the floor is valid: no arm with a check is under the floor by more than the A/A noise.
+# Reads every head of each message a second time here, from RFC 8949 section 3, and compares the CRC32C.
+# usage: python3 -I summarize.py <run directory> <directory of .cbor files> <result file>
+import glob
+import json
+import os
+import statistics
+import sys
+import time
+
+UNCHECKED_ARMS = ("hand", "hand_wide")
+CHECKED_ARMS = ("hand_checked", "library", "library_again", "tinycbor")
+ARMS = ("library", "library_again", "hand", "hand_wide", "hand_checked", "tinycbor")
+ARM_IS = {
+    "library": "cbor::item_size of the commit, the public call of the library that reads every head and gives the "
+               "size of the item. The library has no public call that gives each head: cbor::lazy passes a tag "
+               "without its number and skips each child before it reads it. So this arm does the same call for "
+               "heads and for skip, and for heads it gives no argument out.",
+    "library_again": "the same source and flags as library, built a second time: the A/A arm",
+    "hand": "the reader in floor.cpp with no check; one branch for each size of an argument, a load of that size",
+    "hand_wide": "the reader in floor.cpp with no check; one load of eight bytes and a shift for an argument of each size",
+    "hand_checked": "the reader of hand with the bound checks of a safe reader: bytes left before each head, each "
+                    "argument and each string; additional information 28 to 31 refused; the items still to read "
+                    "never more than the bytes left",
+    "tinycbor": "TinyCBOR, the package libtinycbor of Debian: for skip cbor_value_advance, for heads a walk with "
+                "cbor_value_enter_container, cbor_value_leave_container and cbor_value_advance_fixed that reads "
+                "each value with its cbor_value_get function",
+}
+CRC32C_POLYNOMIAL_REFLECTED = 0x82F63B78
+BYTE_VALUES = 256
+BITS_PER_BYTE = 8
+ADDITIONAL_INFORMATION_BITS = 5
+ONE_BYTE_ARGUMENT = 24
+MAJOR_BYTE_STRING = 2
+MAJOR_TEXT_STRING = 3
+ARGUMENT_BYTES_IN_DIGEST = 8
+QUARTILES = 4
+
+
+def crc32c_table():
+    table = []
+    for value in range(BYTE_VALUES):
+        for _ in range(BITS_PER_BYTE):
+            value = (value >> 1) ^ CRC32C_POLYNOMIAL_REFLECTED if value & 1 else value >> 1
+        table.append(value)
+    return table
+
+
+def heads_of(message, table):
+    count, crc, at = 0, 0, 0
+    while at < len(message):
+        initial = message[at]
+        major, information = initial >> ADDITIONAL_INFORMATION_BITS, initial & ((1 << ADDITIONAL_INFORMATION_BITS) - 1)
+        at += 1
+        argument = information
+        if information >= ONE_BYTE_ARGUMENT:
+            size = 1 << (information - ONE_BYTE_ARGUMENT)
+            argument = int.from_bytes(message[at:at + size], "big")
+            at += size
+        for byte in bytes([major]) + argument.to_bytes(ARGUMENT_BYTES_IN_DIGEST, "little"):
+            crc = table[(crc ^ byte) & (BYTE_VALUES - 1)] ^ (crc >> BITS_PER_BYTE)
+        count += 1
+        if major in (MAJOR_BYTE_STRING, MAJOR_TEXT_STRING):
+            at += argument
+    return {"count": count, "crc32c": "%08x" % crc, "size": at}
+
+
+def read(path):
+    return open(path).read().strip() if os.path.exists(path) else ""
+
+
+def check_of(run, docs):
+    table = crc32c_table()
+    expected = {os.path.basename(f)[:-len(".cbor")]: heads_of(open(f, "rb").read(), table)
+                for f in sorted(glob.glob(os.path.join(docs, "*.cbor")))}
+    arms, faults = {}, []
+    for arm in ARMS:
+        arms[arm] = {}
+        for line in read(os.path.join(run, "check." + arm)).splitlines():
+            _, _, name, *fields = line.split()
+            got = dict(f.split("=", 1) for f in fields)
+            arms[arm][name] = got
+            want = expected[name]
+            if got["good"] != "read" or int(got["size"]) != want["size"]:
+                faults.append("%s %s: the size is not the size of the message" % (arm, name))
+            if got["count"] != "none" and (int(got["count"]) != want["count"] or got["crc32c"] != want["crc32c"]):
+                faults.append("%s %s: count or CRC32C differ from the reader of summarize.py" % (arm, name))
+            if arm in CHECKED_ARMS and got["cut"] != "refused":
+                faults.append("%s %s: a cut message was not refused" % (arm, name))
+        if set(arms[arm]) != set(expected):
+            faults.append("%s: the check does not hold every input" % arm)
+    return {"digest": "CRC32C (raw, start 0) over the major type as one byte and the argument as eight bytes, little "
+                      "endian, of every head in order; an arm that gives no heads shows none",
+            "expected_from_summarize_py": expected, "arms": arms, "faults": faults, "passed": not faults}
+
+
+def rounds_of(run):
+    rounds = []
+    for line in read(os.path.join(run, "rounds")).splitlines():
+        attempt, verdict, steal, seconds, *order = line.split()
+        rounds.append({"attempt": int(attempt), "kept": verdict == "kept", "steal_percent_of_cpu_time": float(steal),
+                       "seconds_since_the_first_run": int(seconds), "order": order})
+    return rounds
+
+
+def cells_of(run, rounds):
+    cells = {}
+    for r in rounds:
+        if not r["kept"]:
+            continue
+        for arm in ARMS:
+            data = json.load(open(os.path.join(run, "attempt%d" % r["attempt"], arm + ".json")))
+            for b in data["benchmarks"]:
+                if b.get("run_type") != "iteration":
+                    continue
+                _, name, row = b["run_name"].split("/")[:3]
+                cell = cells.setdefault(name, {}).setdefault(row, {}).setdefault(arm, {
+                    "ns_per_message": [], "minor_faults": 0, "major_faults": 0,
+                    "messages_per_sample": int(b["messages"]), "message_bytes": int(b["message_bytes"])})
+                cell["ns_per_message"].append(round(b["real_time"] / b["messages"], 3))
+                cell["minor_faults"] += int(b["minor_faults"])
+                cell["major_faults"] += int(b["major_faults"])
+    return cells
+
+
+def percent(a, b):
+    return round(100.0 * (a - b) / b, 2)
+
+
+def row_of(arms):
+    out = {"arms": {}}
+    for arm, cell in arms.items():
+        t = sorted(cell["ns_per_message"])
+        q = statistics.quantiles(t, n=QUARTILES)
+        out["arms"][arm] = {"samples": len(t), "median_ns_per_message": round(statistics.median(t), 3),
+                            "minimum": t[0], "maximum": t[-1], "first_quartile": round(q[0], 3),
+                            "third_quartile": round(q[-1], 3),
+                            "spread_percent_of_median": round(100.0 * (q[-1] - q[0]) / statistics.median(t), 2),
+                            "minor_faults_in_all_samples": cell["minor_faults"],
+                            "major_faults_in_all_samples": cell["major_faults"],
+                            "messages_per_sample": cell["messages_per_sample"], "message_bytes": cell["message_bytes"],
+                            "ns_per_message_of_each_sample": cell["ns_per_message"]}
+    median = {arm: out["arms"][arm]["median_ns_per_message"] for arm in out["arms"]}
+    floor_arm = min(UNCHECKED_ARMS, key=lambda arm: median[arm])
+    noise = abs(percent(median["library_again"], median["library"]))
+    under = [arm for arm in CHECKED_ARMS if percent(median[floor_arm], median[arm]) > noise]
+    out.update({"floor_arm": floor_arm, "floor_median_ns_per_message": median[floor_arm],
+                "percent_above_the_floor": {arm: percent(median[arm], median[floor_arm]) for arm in median},
+                "aa_noise_percent": noise, "checked_arms_under_the_floor_by_more_than_the_noise": under,
+                "floor": "VALID" if not under else "NOT VALID"})
+    return out
+
+
+def main():
+    run, docs, result = sys.argv[1:4]
+    host = dict(line.split("=", 1) for line in read(os.path.join(run, "host")).splitlines())
+    rounds = rounds_of(run)
+    kept = sum(r["kept"] for r in rounds)
+    check = check_of(run, docs)
+    rows = {name: {row: row_of(arms) for row, arms in sorted(by_row.items())}
+            for name, by_row in sorted(cells_of(run, rounds).items())}
+    not_valid = ["%s %s" % (name, row) for name, by_row in rows.items() for row, r in by_row.items()
+                 if r["floor"] != "VALID"]
+    reasons = []
+    if not_valid:
+        reasons.append("a checked arm is under the floor by more than the A/A noise in: " + ", ".join(not_valid))
+    if kept < int(host["least_rounds"]):
+        reasons.append("%d rounds were kept, fewer than %s" % (kept, host["least_rounds"]))
+    if not check["passed"]:
+        reasons.append("the check found faults")
+    context = {k: host[k] for k in host if k not in ("name", "time", "operation", "commit")}
+    for f in sorted(glob.glob(os.path.join(run, "context", "*"))):
+        context[os.path.basename(f)] = read(f).splitlines()
+    context.update({"threads": 1, "pinned": False,
+                    "gate_before_build": read(os.path.join(run, "gate-before-build")).splitlines(),
+                    "gate_before_runs": read(os.path.join(run, "gate-before-runs")).splitlines(),
+                    "page_faults": "getrusage in the bench process around each sample; perf stat has no permission "
+                                   "for its events in the container",
+                    "experiment_seconds": int(time.time()) - int(host["started_epoch"])})
+    kind = {"heads": "read every head of a message and give the count of the heads and the sum of their major "
+                     "types and arguments (read_every_head in floor.cpp)",
+            "skip": "give the size of the item that the message is (skip_every_item in floor.cpp)"}[host["operation"]]
+    json.dump({
+        "name": host["name"], "time": host["time"], "commit": host["commit"],
+        "bench": ["bench/floor/floor.cpp", "bench/floor/run.sh", "bench/floor/measure.sh", "bench/floor/summarize.py"],
+        "what": kind + "; each message is one file of bench/docs",
+        "how": "Each arm is its own binary. In each round every binary runs once, in an order that alternates. One "
+               "sample is one timed call that reads the messages of about 1 MiB one after the other (at least one "
+               "message); the time of a sample divided by its messages is ns per message. The first 5 calls of each "
+               "row in each process are dropped. The cold row reads copies of the message that lie one after the "
+               "other in one buffer of two times the level three cache; the buffer is written whole before the row, "
+               "and the row reads at most the first half of one level three cache of it, each copy once. The hot "
+               "row reads one copy again and again. The digest of --check is not computed in a timed call; the "
+               "timed call gives its result to benchmark::DoNotOptimize. The estimator is the median of all samples "
+               "of an arm in all kept rounds. The floor of a row is the lowest median of hand and hand_wide. The "
+               "A/A noise of a row is the difference of the medians of library and library_again. A row is VALID "
+               "when no arm with a check is under the floor by more than that noise.",
+        "arms": ARM_IS, "floor": "VALID" if not reasons else "NOT VALID", "not_valid_because": reasons,
+        "rounds_kept": kept, "rounds": rounds, "check": check, "rows": rows, "context": context,
+    }, open(result, "w"), indent=1)
+    print("%s: floor %s; %d rounds kept; check %s" % (host["name"], "VALID" if not reasons else "NOT VALID: " +
+                                                         "; ".join(reasons), kept,
+                                                         "passed" if check["passed"] else check["faults"]))
+    for name, by_row in rows.items():
+        for row, r in by_row.items():
+            m = r["arms"]
+            print("%-9s %-4s floor %-9s %10.1f ns | %s | A/A %.2f %% | %s" % (
+                name, row, r["floor_arm"], r["floor_median_ns_per_message"],
+                " ".join("%s %+.1f%%" % (arm, r["percent_above_the_floor"][arm]) for arm in ARMS if arm in m),
+                r["aa_noise_percent"], r["floor"]))
+
+
+main()
