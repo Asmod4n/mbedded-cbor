@@ -916,31 +916,34 @@ TEST_CASE("decode_cycles: cbor::encode writes each index in its shortest head")
     }
 }
 
-// A shared reference names one of the values that were marked before it. The decoder and the lazy reader read the index
-// through this one check. So an index that no mark has reached gives the same error on both paths. The index is
-// converted to std::size_t only after it is known to fit.
-TEST_CASE("value_sharing: check_sharedref_index for up to three marks")
+// A shared reference names one of the values that were marked before it. An index that no mark has reached gives
+// sharedref_index_not_marked, for each count of marks and each index near that count, and for the largest index. The
+// input holds one array in the next, each under a tag 28, so each mark is open at the tag 29. An index below the count
+// of marks gives the array of that depth.
+TEST_CASE("decode_cycles: cbor::decode_cycles takes each index below the count of marks and no other")
 {
     std::array<std::uint64_t, 6> const arguments{0, 1, 2, 3, 4, std::numeric_limits<std::uint64_t>::max()};
     for (std::size_t marked = 0; marked <= 3; ++marked)
         for (std::uint64_t const argument : arguments) {
-            auto const r = cbor::detail::value_sharing::check_sharedref_index(argument, marked);
-            if (argument >= marked)
-                CHECK_EQ(r.error(), error::sharedref_index_not_marked);
-            else
-                CHECK_EQ(std::to_underlying(*r), argument);
+            CAPTURE(marked);
+            CAPTURE(argument);
+            std::string input;
+            for (std::size_t depth = 0; depth < marked; ++depth)
+                input += "\xd8\x1c\x81"s;
+            input += "\xd8\x1d"s + shared_test::shortest_head_of(0, argument);
+            auto const tree = cbor::decode_cycles(input);
+            if (argument >= marked) {
+                CHECK_EQ(tree.error(), error::sharedref_index_not_marked);
+                continue;
+            }
+            REQUIRE(tree.has_value());
+            cbor::item innermost = **tree;
+            cbor::item named = **tree;
+            for (std::size_t depth = 0; depth + 1 < marked; ++depth) {
+                innermost = shared_test::elements_of(innermost)[0];
+                if (depth < argument)
+                    named = innermost;
+            }
+            CHECK(shared_test::target_of(shared_test::elements_of(innermost)[0]) == named);
         }
-}
-
-template <class Argument>
-constexpr bool sharedref_index_accepts =
-    requires(Argument const argument, void (*const take)(cbor::detail::value_sharing::index)) { take(argument); };
-
-// An index into the marks of tags 28 and 29 is a type of its own. A plain integer that stands where a shared reference
-// index is expected does not compile. So a count or a position cannot take its place silently.
-TEST_CASE("value_sharing: index takes no plain integer")
-{
-    CHECK(sharedref_index_accepts<cbor::detail::value_sharing::index>);
-    CHECK_FALSE(sharedref_index_accepts<std::size_t>);
-    CHECK_FALSE(sharedref_index_accepts<std::uint64_t>);
 }
