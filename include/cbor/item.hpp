@@ -413,8 +413,9 @@ public:
     /**
      * @brief Gives the elements of an array, in their order (RFC 8949 3.1, major type 4).
      *
-     * The result is a forward range with a size; each element is a cbor::item. The range is a view into the tree
-     * and is valid as long as the tree. The call passes a tag that it does not interpret, as cbor::item::get() does.
+     * The result is a `std::ranges::subrange`, a forward range with a size; each element is a cbor::item. `next()` of
+     * the range gives the range without its first element. The range is a view into the tree and is valid as long as
+     * the tree. The call passes a tag that it does not interpret, as cbor::item::get() does.
      *
      * @code{.example}
      * message: [1, "a"]
@@ -437,9 +438,10 @@ public:
     /**
      * @brief Gives the key/value pairs of a map, in their order (RFC 8949 3.1, major type 5).
      *
-     * The result is a forward range with a size; each pair is a `std::pair<item, item>`: the key and the value. The
-     * range is a view into the tree and is valid as long as the tree. The call passes a tag that it does not
-     * interpret, as cbor::item::get() does.
+     * The result is a `std::ranges::subrange`, a forward range with a size; each pair is a `std::pair<item, item>`:
+     * the key and the value. `next()` of the range gives the range without its first pair. The range is a view into
+     * the tree and is valid as long as the tree. The call passes a tag that it does not interpret, as
+     * cbor::item::get() does.
      *
      * @code{.example}
      * message: {"a": 1}

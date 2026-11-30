@@ -197,6 +197,7 @@ public:
         return value;
     }
 
+    /** @brief Does not compile: the value can outlive the temporary `ref` that holds it and the owner of its bytes. */
     void operator*() const && = delete;
 
     /** @brief Gives the address of the value, so that `r->` reaches its members. */
@@ -205,6 +206,7 @@ public:
         return &value;
     }
 
+    /** @brief Does not compile: a member reached through `->` can outlive the temporary `ref` that holds it. */
     void operator->() const && = delete;
 
     /** @brief Copies the text into a `std::string`. */
@@ -319,6 +321,7 @@ public:
         return *held;
     }
 
+    /** @brief Does not compile: the value can outlive the temporary `owning` that holds it. */
     void operator*() const && = delete;
 
     /** @brief Gives the address of the value, so that `own->` reaches its members. */
@@ -327,6 +330,7 @@ public:
         return held.get();
     }
 
+    /** @brief Does not compile: a member reached through `->` can outlive the temporary `owning` that holds it. */
     void operator->() const && = delete;
 
     /** @brief Compares the values of two owning values. */

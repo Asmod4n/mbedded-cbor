@@ -20,13 +20,13 @@ using namespace std::string_view_literals;
 
 // tools group: the example of the group tools. A CBOR sequence holds [1, 2] and then 7. The test exists so that the
 // example of the group page compiles and gives the values that its comments state. The expected values come from
-// RFC 8949 and RFC 8742.
+// RFC 8949 and RFC 8742. The snippet makes its owner, so a reader can copy it. The test checks the bytes of the owner
+// against the encoder of the tests.
 TEST_CASE("doc reference tools: the example of the group tools")
 {
-    auto const owner =
-        std::make_shared<std::string const>(test::encode_in_preferred_form(test::A(1, 2)) + test::encode_in_preferred_form(test::V(7)));
     // [tools group]
     // owner: the bytes 82 01 02 07, the sequence [1, 2] then 7
+    auto const owner = std::make_shared<std::string const>(*cbor::diag2cbor("[1, 2]") + *cbor::diag2cbor("7"));
     auto const first = cbor::item_size(*owner);   // 3, the bytes of [1, 2]
     std::vector<std::string> text;
     std::size_t covered = 0;
@@ -37,6 +37,7 @@ TEST_CASE("doc reference tools: the example of the group tools")
             covered += item->size();                                    // 3, then 1
         }
     // [tools group]
+    CHECK_EQ(*owner, test::encode_in_preferred_form(test::A(1, 2)) + test::encode_in_preferred_form(test::V(7)));
     CHECK_EQ(first, 3u);
     REQUIRE_EQ(text.size(), 2u);
     CHECK_EQ(text[0], "[1, 2]"s);

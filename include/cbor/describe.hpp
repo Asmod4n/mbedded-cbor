@@ -34,6 +34,29 @@ class reflection;
 
 inline constexpr std::nullopt_t untagged = std::nullopt;
 
+/**
+ * @brief The key of a member in the map of its struct: an integer or a text.
+ *
+ * An integer and a text literal convert to it at compile time.
+ * A negative integer `n` holds the argument -1 - `n` (RFC 8949 3.1).
+ *
+ * @code{.example}
+ * bytes: a2 00 61 74 02 f9 3e 00
+ * call: auto const encoded = cbor::encode<senml>(senml{"t", 1.5})
+ * result: 8 bytes: a2 00 61 74 02 f9 3e 00
+ * call: cbor::lazy::adopt(std::string(*encoded))
+ * result: lazy of {0: "t", 2: 1.5}
+ * call: auto const h = cbor::encode<header>(header{"text/plain"})
+ * result: 30 bytes: da 00 02 71 3c a1 6c 63 6f 6e 74 65 6e 74 2d 74 79 70 65 6a 74 65 78 74 2f 70 6c 61 69 6e
+ * call: cbor::lazy::adopt(std::string(*h))
+ * result: lazy of 160060({"content-type": "text/plain"})
+ * @endcode
+ *
+ * @snippet doc_reference_structs.cpp map_key
+ * @see cbor::member
+ *
+ * @ingroup structs
+ */
 struct map_key {
     major_type major;
     std::uint64_t argument;

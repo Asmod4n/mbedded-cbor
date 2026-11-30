@@ -2662,8 +2662,10 @@ inline result<std::size_t> encode_cycles(Target &&out, T const &value)
 /**
  * @brief Reads a C++ value back from CBOR that cbor::encode wrote.
  *
+ * cbor::encode writes a struct only through its cbor::describe_members, which CBOR_DEFINE_TYPE_MEMBERS writes.
+ * cbor::structs needs that description only for a class that is not an aggregate or that has a base class.
  * `T`, and each member of a struct in `T`, is one of the types in this table.
- * cbor::encode writes the item of the right column; it writes a struct only through its cbor::describe_members.
+ * cbor::encode writes the item of the right column.
  * `decode` takes that item, under its own tag, and the other items that the table names for `decode`.
  *
  * | C++ type | CBOR item |

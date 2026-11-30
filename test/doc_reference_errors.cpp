@@ -18,12 +18,13 @@ using namespace std::string_literals;
 
 // The snippet of the group errors, between the markers "errors group". The example on the page of the group errors
 // reads a missing key with cbor::lazy. It turns the error into a std::error_code. The test checks each value that the
-// comments of the example state.
+// comments of the example state. The snippet makes its bytes, so a reader can copy it. The test checks these bytes
+// against the encoder of the tests.
 TEST_CASE("doc reference errors: the example of the group errors")
 {
-    std::string bytes = test::encode_in_preferred_form(test::M("a"s, 1));
+    CHECK_EQ(*cbor::diag2cbor(R"({"a": 1})"), test::encode_in_preferred_form(test::M("a"s, 1)));
     // [errors group]
-    // bytes: a std::string with {"a": 1}
+    std::string bytes = *cbor::diag2cbor(R"({"a": 1})");  // 4 bytes: a1 61 61 01
     auto const doc = cbor::lazy::adopt(std::move(bytes));
     auto const b = doc->at("b");
     auto const e = b.error();                     // key_not_found

@@ -201,6 +201,25 @@ TEST_CASE("doc reference structs: cbor::member with integer keys")
     CHECK_EQ(*bytes, test::encode_in_preferred_form(test::M(0, "t"s, 2, 1.5)));
 }
 
+// describe.hpp, the comment of map_key: an integer and a text literal convert to a key at compile time. A negative
+// integer holds the argument of RFC 8949 3.1, -1 minus the value. The example of the comment writes integer keys and a
+// text key; the tests of cbor::member and of cbor::describe_members above check its bytes.
+TEST_CASE("doc reference structs: cbor::map_key")
+{
+    // [map_key]
+    constexpr cbor::map_key number = 2;       // an unsigned integer with the argument 2
+    constexpr cbor::map_key negative = -3;    // a negative integer with the argument 2
+    constexpr cbor::map_key text = "name";    // a text of 4 bytes: "name"
+    // [map_key]
+    CHECK(number.major == cbor::major_type::unsigned_integer);
+    CHECK_EQ(number.argument, 2u);
+    CHECK(negative.major == cbor::major_type::negative_integer);
+    CHECK_EQ(negative.argument, 2u);
+    CHECK(text.major == cbor::major_type::text_string);
+    CHECK_EQ(text.argument, 4u);
+    CHECK_EQ(text.text, "name");
+}
+
 // describe.hpp, the comment of CBOR_MEMBER: the macro takes the name of the member as its key.
 TEST_CASE("doc reference structs: CBOR_MEMBER")
 {

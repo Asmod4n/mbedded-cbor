@@ -76,6 +76,13 @@ TEST_CASE("doc reference item: item")
     REQUIRE(tree);
     CHECK_EQ(kind, cbor::type::array);
     CHECK_EQ(count, 2u);
+    // item.hpp, the comment of elements: the range is a std::ranges::subrange with a size, and next() gives the range
+    // without its first element.
+    using range = std::remove_cvref_t<decltype(*elements)>;
+    CHECK(std::same_as<range, std::ranges::subrange<std::ranges::iterator_t<range>, std::ranges::sentinel_t<range>,
+                                                    std::ranges::subrange_kind::sized>>);
+    CHECK_EQ(elements->next().size(), 1u);
+    CHECK_EQ(elements->next().front().type(), cbor::type::map);
     CHECK_FALSE(std::is_constructible_v<cbor::item, cbor::type, std::uint8_t>);
     CHECK(std::is_trivially_destructible_v<cbor::item>);
 }
@@ -95,6 +102,12 @@ TEST_CASE("doc reference item: item::get")
     // [get]
     REQUIRE(tree);
     REQUIRE_EQ(pairs->size(), 1u);
+    // item.hpp, the comment of pairs: the range is a std::ranges::subrange with a size, and next() gives the range
+    // without its first pair.
+    using range = std::remove_cvref_t<decltype(*pairs)>;
+    CHECK(std::same_as<range, std::ranges::subrange<std::ranges::iterator_t<range>, std::ranges::sentinel_t<range>,
+                                                    std::ranges::subrange_kind::sized>>);
+    CHECK(pairs->next().empty());
     CHECK_EQ(key.value(), "a"sv);
     CHECK_EQ(value.value(), -3);
     CHECK_EQ(other.error(), cbor::error::number_out_of_range);

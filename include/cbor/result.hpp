@@ -240,9 +240,17 @@ public:
         return *std::move(held);
     }
 
+    /**
+     * @brief Does not compile: a temporary result gives its value only where the value holds nothing that the result
+     * owns.
+     */
     T operator*() const &&
         requires(!detail::value_outlives_result<T>)
     = delete;
+    /**
+     * @brief Does not compile: a temporary result gives its value only where the value holds nothing that the result
+     * owns.
+     */
     T operator*() &&
         requires(!detail::value_outlives_result<T>)
     = delete;
@@ -264,7 +272,13 @@ public:
         return held.operator->();
     }
 
+    /**
+     * @brief Does not compile: `->` gives a pointer into the result, and a temporary result ends with its expression.
+     */
     T const *operator->() const && = delete;
+    /**
+     * @brief Does not compile: `->` gives a pointer into the result, and a temporary result ends with its expression.
+     */
     T *operator->() && = delete;
 
     /**
@@ -298,9 +312,17 @@ public:
         return *std::move(held);
     }
 
+    /**
+     * @brief Does not compile: `value()` of a temporary result gives only a value that holds nothing that the result
+     * owns.
+     */
     T value() const &&
         requires(!detail::value_outlives_result<T>)
     = delete;
+    /**
+     * @brief Does not compile: `value()` of a temporary result gives only a value that holds nothing that the result
+     * owns.
+     */
     T value() &&
         requires(!detail::value_outlives_result<T>)
     = delete;
@@ -316,6 +338,10 @@ public:
         return held.error();
     }
 
+    /**
+     * @brief Does not compile: `error()` gives a reference into the result, and a temporary result ends with its
+     * expression.
+     */
     E const &&error() const && = delete;
 
     /**
@@ -352,8 +378,14 @@ public:
         return {std::unexpect, held.error()};
     }
 
+    /**
+     * @brief Does not compile: `and_then` reads the value in place, so it takes a named result.
+     */
     template <class F>
     auto and_then(F &&) && = delete;
+    /**
+     * @brief Does not compile: `and_then` reads the value in place, so it takes a named result.
+     */
     template <class F>
     auto and_then(F &&) const && = delete;
 
@@ -374,8 +406,14 @@ public:
         }
     }
 
+    /**
+     * @brief Does not compile: `transform` reads the value in place, so it takes a named result.
+     */
     template <class F>
     auto transform(F &&) && = delete;
+    /**
+     * @brief Does not compile: `transform` reads the value in place, so it takes a named result.
+     */
     template <class F>
     auto transform(F &&) const && = delete;
 
@@ -395,8 +433,14 @@ public:
         return std::invoke(std::forward<F>(f), held.error());
     }
 
+    /**
+     * @brief Does not compile: `or_else` reads the error in place, so it takes a named result.
+     */
     template <class F>
     auto or_else(F &&) && = delete;
+    /**
+     * @brief Does not compile: `or_else` reads the error in place, so it takes a named result.
+     */
     template <class F>
     auto or_else(F &&) const && = delete;
 
@@ -412,8 +456,14 @@ public:
         return {std::unexpect, std::invoke(std::forward<F>(f), held.error())};
     }
 
+    /**
+     * @brief Does not compile: `transform_error` reads the error in place, so it takes a named result.
+     */
     template <class F>
     auto transform_error(F &&) && = delete;
+    /**
+     * @brief Does not compile: `transform_error` reads the error in place, so it takes a named result.
+     */
     template <class F>
     auto transform_error(F &&) const && = delete;
 
@@ -519,6 +569,10 @@ public:
         return held.error();
     }
 
+    /**
+     * @brief Does not compile: `error()` gives a reference into the result, and a temporary result ends with its
+     * expression.
+     */
     E const &&error() const && = delete;
 
     /**
@@ -536,8 +590,14 @@ public:
         return {std::unexpect, held.error()};
     }
 
+    /**
+     * @brief Does not compile: `and_then` reads the result in place, so it takes a named result.
+     */
     template <class F>
     auto and_then(F &&) && = delete;
+    /**
+     * @brief Does not compile: `and_then` reads the result in place, so it takes a named result.
+     */
     template <class F>
     auto and_then(F &&) const && = delete;
 
@@ -558,8 +618,14 @@ public:
         }
     }
 
+    /**
+     * @brief Does not compile: `transform` reads the result in place, so it takes a named result.
+     */
     template <class F>
     auto transform(F &&) && = delete;
+    /**
+     * @brief Does not compile: `transform` reads the result in place, so it takes a named result.
+     */
     template <class F>
     auto transform(F &&) const && = delete;
 
@@ -578,8 +644,14 @@ public:
         return std::invoke(std::forward<F>(f), held.error());
     }
 
+    /**
+     * @brief Does not compile: `or_else` reads the error in place, so it takes a named result.
+     */
     template <class F>
     auto or_else(F &&) && = delete;
+    /**
+     * @brief Does not compile: `or_else` reads the error in place, so it takes a named result.
+     */
     template <class F>
     auto or_else(F &&) const && = delete;
 
@@ -595,8 +667,14 @@ public:
         return {std::unexpect, std::invoke(std::forward<F>(f), held.error())};
     }
 
+    /**
+     * @brief Does not compile: `transform_error` reads the error in place, so it takes a named result.
+     */
     template <class F>
     auto transform_error(F &&) && = delete;
+    /**
+     * @brief Does not compile: `transform_error` reads the error in place, so it takes a named result.
+     */
     template <class F>
     auto transform_error(F &&) const && = delete;
 

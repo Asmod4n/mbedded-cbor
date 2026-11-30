@@ -20,17 +20,18 @@ using namespace std::string_view_literals;
 
 // The snippet of the group path, between the markers "path group". The example on the page of the group path uses four
 // things together on a store with books. These are a path at compile time and a nodelist. They are also a descendant
-// segment and a filter. The test checks each value that the comments of the example state.
+// segment and a filter. The test checks each value that the comments of the example state. The snippet makes its
+// bytes, so a reader can copy it. The test checks these bytes against the encoder of the tests.
 TEST_CASE("doc reference path: the example of the group path")
 {
-    std::string bytes = test::encode_in_preferred_form(test::M(
+    std::string const expected = test::encode_in_preferred_form(test::M(
         "store"s, test::M("book"s,
                           test::A(test::M("title"s, "A"s, "price"s, 8), test::M("title"s, "B"s, "price"s, 12),
                                   test::M("title"s, "C"s, "price"s, 9)),
                           "bicycle"s, test::M("price"s, 20))));
     // [path group]
-    // bytes: a std::string with {"store": {"book": [{"title": "A", "price": 8}, {"title": "B", "price": 12},
-    //                                               {"title": "C", "price": 9}], "bicycle": {"price": 20}}}
+    std::string bytes = *cbor::diag2cbor(R"({"store": {"book": [{"title": "A", "price": 8}, {"title": "B", "price": 12},
+                                                              {"title": "C", "price": 9}], "bicycle": {"price": 20}}})");
     auto const bicycle = cbor::at_path<"$.store.bicycle.price", int>(bytes);  // 20
     auto const missing = cbor::at_path<"$.store.bicycle.color", int>(bytes);  // key_not_found
     auto const adopted = cbor::lazy::adopt(std::move(bytes));
@@ -41,6 +42,7 @@ TEST_CASE("doc reference path: the example of the group path")
     auto const last = (*cheap)[1].get<std::string_view>();                                  // "C"
     auto const none = doc.at_path<"$.store.book[?@.price > 20].title", cbor::nodelist>();   // an empty nodelist
     // [path group]
+    CHECK_EQ(doc.encoded(), expected);
     REQUIRE(bicycle);
     CHECK_EQ(*bicycle, 20);
     CHECK_EQ(missing.error(), cbor::error::key_not_found);

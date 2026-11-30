@@ -35,13 +35,15 @@ concept front_callable = requires(V const &v) { v.front(); };
 
 // The example of the group lazy, in the text of its page. The test exists so that the example compiles and gives the
 // values that the page states. The bytes are checked against the encoding of RFC 8949, so that the test does not rely
-// on the helpers alone.
+// on the helpers alone. The snippet makes its bytes, so a reader can copy it. The test checks these bytes against the
+// encoder of the tests.
 TEST_CASE("doc reference lazy: the example of the group lazy")
 {
-    std::string bytes = test::encode_in_preferred_form(test::M("name"s, "ann"s, "scores"s, test::A(4, 5, 6)));
-    CHECK_EQ(bytes, "\xa2\x64\x6e\x61\x6d\x65\x63\x61\x6e\x6e\x66\x73\x63\x6f\x72\x65\x73\x83\x04\x05\x06"s);
+    std::string const expected = test::encode_in_preferred_form(test::M("name"s, "ann"s, "scores"s, test::A(4, 5, 6)));
+    CHECK_EQ(expected, "\xa2\x64\x6e\x61\x6d\x65\x63\x61\x6e\x6e\x66\x73\x63\x6f\x72\x65\x73\x83\x04\x05\x06"s);
+    CHECK_EQ(*cbor::diag2cbor(R"({"name": "ann", "scores": [4, 5, 6]})"), expected);
     // [lazy group]
-    // bytes: a std::string with {"name": "ann", "scores": [4, 5, 6]}
+    std::string bytes = *cbor::diag2cbor(R"({"name": "ann", "scores": [4, 5, 6]})");  // 21 bytes
     auto const doc = cbor::lazy::adopt(std::move(bytes));
     auto const name_2 = doc->at("name");
     auto const name = name_2->get<std::string_view>();  // a ref to "ann"
