@@ -1,0 +1,7 @@
+bench/ export-ignore
+refs/ export-ignore
+theories/ export-ignore
+tools/ export-ignore
+containers/ export-ignore
+.claude/ export-ignore
+.github/ export-ignore

@@ -293,6 +293,10 @@ AddressSanitizer and UndefinedBehaviorSanitizer, and other decoders read the
 output. Fuzz targets cover decode, diagnostic notation, item_size, lazy, path,
 sequence_reader, structs and schema.
 
+The test vectors are git submodules, so the tests need a clone with
+`git clone --recurse-submodules`. A build of a release archive leaves out the
+tests that read the vectors, and CMake says so.
+
 **Status:** version 0.9, before the first release. The API can still change.
 
 ## License
