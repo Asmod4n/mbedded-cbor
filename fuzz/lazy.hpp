@@ -61,7 +61,9 @@ inline void lazy_channels(std::string_view const input)
             }
         }
     }
-    std::string_view const key = input.substr(0, 4);
+    std::string_view const first = input.substr(0, 4);
+    std::vector<char> const exact(first.begin(), first.end());
+    std::string_view const key(exact.begin(), exact.end());
     (void)root.at(0);
     (void)root.at(-1);
     (void)root.at("a");

@@ -6,12 +6,17 @@
 #include <cbor/error.hpp>
 #include <cbor/item_size.hpp>
 
+#include <cstddef>
+#include <string_view>
+#include <vector>
+
 namespace fuzz
 {
 
 // item_size frames one item without reading what it means. Where decode reads an item, item_size finds the same
 // end; where item_size finds an end, decode of those bytes can refuse only for what the item means (a tag, a
-// simple value), never because the bytes are not well-formed. Every offset into the input is a start.
+// simple value), never because the bytes are not well-formed. Every offset into the input is a start. The item cut by
+// one byte lies in a buffer of its exact size, so the address sanitizer sees a read of the byte that was cut.
 inline void item_size_target(std::string_view const input)
 {
     for (std::size_t at = 0; at < input.size() && at < 64; ++at) {
@@ -34,7 +39,9 @@ inline void item_size_target(std::string_view const input)
             require(!value && value.error() == framed.error() &&
                     rest.substr(0, *end).find("\xd8\x18") != std::string_view::npos);
         if (value) {
-            auto const cut = cbor::item_size(rest.substr(0, *end - 1));
+            std::string_view const part = rest.substr(0, *end - 1);
+            std::vector<char> const shorter(part.begin(), part.end());
+            auto const cut = cbor::item_size(std::string_view(shorter.begin(), shorter.end()));
             require(!cut.has_value());
         }
     }

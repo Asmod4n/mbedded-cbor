@@ -316,9 +316,7 @@ option(CBOR_FUZZ_GLIBCXX_DEBUG "Build the fuzz targets with the debug mode of li
 if(CBOR_FUZZ)
 	find_package(doctest REQUIRED)
 	enable_testing()
-	set(CBOR_FUZZ_ENVIRONMENT
-		ASAN_OPTIONS=abort_on_error=1:halt_on_error=1:symbolize=0:detect_stack_use_after_return=1:max_malloc_fill_size=1073741824:quarantine_size_mb=16
-		UBSAN_OPTIONS=halt_on_error=1:abort_on_error=1:print_stacktrace=1)
+	file(STRINGS ${PROJECT_SOURCE_DIR}/fuzz/sanitizers.env CBOR_FUZZ_ENVIRONMENT)
 	file(GLOB CBOR_FUZZ_CORPUS CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/fuzz/corpus/*)
 	set(CBOR_FUZZ_REFLECTION OFF)
 	if(CBOR_FUZZ_GLIBCXX_DEBUG)

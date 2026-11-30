@@ -8,6 +8,7 @@
 #include <cbor/lazy.hpp>
 #include <cbor/query.hpp>
 
+#include <array>
 #include <bit>
 #include <cmath>
 #include <limits>
@@ -126,13 +127,113 @@ struct query {
     bool valid;
 };
 
+// A literal of the extended diagnostic notation (draft-ietf-cbor-edn-literals) built from the bytes of the input: a
+// word that the parser of the library reads, an integer, a text string, a byte string in both forms, an array, a map,
+// a tag, an embedded item, and now and then bytes that break the grammar. At the depth limit it is a word.
+inline std::string edn_literal_from(source &in, int const depth)
+{
+    constexpr int depth_max = 3;
+    constexpr std::size_t items_max = 3;
+    constexpr auto words = std::to_array<std::string_view>(
+        {"true",     "false",     "null",      "undefined", "NaN",        "Infinity",     "-Infinity",     "simple(16)",
+         "simple(255)", "simple( 0 )", "1.5",  "-0.0",      "1e5",        "1.5_1",        "0x1p3",         "0x10",
+         "0o17",     "0b101",     "1_0",       "1_1",       "1_2",        "1_3",          "1_i",           "h''",
+         "h'00ff'",  "h'00 ff'_1", "b64'AQID'", "''",       "\"\"",       "\"a\"",        "'a'",           "\"\\u{1f600}\"",
+         "\"\\u00e9\\n\"", "<<>>",  "<<1, 2>>",  "/ c / 1",   "[]",         "{}",           "[1, /* c */ 2]", "{\"a\": 1}",
+         "18446744073709551615", "-18446744073709551616", "1(0)", "24(<<1>>)", "2(h'01')", "1_1(1_2)"});
+    enum class form { word, integer, text, bytes, hex, array, map, tag, embedded, broken, count };
+    form const chosen =
+        depth < depth_max ? static_cast<form>(in.byte() % std::to_underlying(form::count)) : form::word;
+    switch (chosen) {
+    case form::integer:
+        return std::to_string(static_cast<std::int64_t>(in.number()));
+    case form::text: {
+        std::string text = "\"";
+        for (char const c : in.text()) {
+            if (c == '"' || c == '\\')
+                text += '\\';
+            text += c;
+        }
+        return text + "\"";
+    }
+    case form::bytes:
+        return fuzz::quoted(in.text());
+    case form::hex: {
+        constexpr std::string_view digits = "0123456789abcdef";
+        std::string text = "h'";
+        for (char const c : in.string()) {
+            text += digits.at(static_cast<unsigned char>(c) >> 4);
+            text += digits.at(static_cast<unsigned char>(c) & 0xf);
+        }
+        return text + "'";
+    }
+    case form::array: {
+        std::string text = "[";
+        for (std::size_t n = in.byte() % items_max; n > 0; --n)
+            text += edn_literal_from(in, depth + 1) + (n > 1 ? ", " : "");
+        return text + "]";
+    }
+    case form::map: {
+        std::string text = "{";
+        for (std::size_t n = in.byte() % items_max; n > 0; --n) {
+            text += edn_literal_from(in, depth + 1) + ": ";
+            text += edn_literal_from(in, depth + 1) + (n > 1 ? ", " : "");
+        }
+        return text + "}";
+    }
+    case form::tag:
+        return std::to_string(in.byte()) + "(" + edn_literal_from(in, depth + 1) + ")";
+    case form::embedded:
+        return "<<" + edn_literal_from(in, depth + 1) + ">>";
+    case form::broken:
+        return in.text();
+    default:
+        return std::string(words.at(in.byte() % words.size()));
+    }
+}
+
+// A selector that holds literals of the extended diagnostic notation: a literal as a key, and filters that compare
+// the current node, a child under a name, a child under a literal key and the result of a function with a literal.
+// The reference walks no such selector, so the query that holds one is only run.
+inline std::string edn_selector_from(source &in)
+{
+    constexpr auto operators = std::to_array<std::string_view>({"==", "!=", "<=", ">=", "<", ">"});
+    enum class form { key, node, child, literal_child, function, both_literals, logical, count };
+    auto const literal = [&in] { return edn_literal_from(in, 0); };
+    auto const compared = [&in, &operators] { return " " + std::string(operators.at(in.byte() % operators.size())) + " "; };
+    switch (static_cast<form>(in.byte() % std::to_underlying(form::count))) {
+    case form::key:
+        return "[" + literal() + "]";
+    case form::node:
+        return "[?@" + compared() + literal() + "]";
+    case form::child:
+        return "[?@.a" + compared() + literal() + "]";
+    case form::literal_child:
+        return "[?@[" + literal() + "]" + compared() + literal() + "]";
+    case form::function:
+        return "[?length(@)" + compared() + literal() + " || count(@.*)" + compared() + literal() + "]";
+    case form::both_literals:
+        return "[?" + literal() + compared() + literal() + "]";
+    default:
+        return "[?!(@" + compared() + literal() + ") && $[" + literal() + "]" + compared() + "value(@..a)]";
+    }
+}
+
 // A query of RFC 9535 built from the bytes of the input: name selectors in both forms, index selectors of every
-// sign and size, wildcards, blanks, and now and then a byte that breaks the grammar.
+// sign and size, wildcards, blanks, selectors with literals of the extended diagnostic notation, and now and then a
+// byte that breaks the grammar.
 inline query query_from(source &in, std::vector<std::string> const &keys)
 {
     query q{"$", {}, true};
+    constexpr std::uint8_t edn_selector_first = 224;
     for (std::size_t n = in.byte() % 7; n > 0; --n) {
-        switch (in.byte() % 7) {
+        std::uint8_t const chosen = in.byte();
+        if (chosen >= edn_selector_first) {
+            q.text += edn_selector_from(in);
+            q.valid = false;
+            continue;
+        }
+        switch (chosen % 7) {
         case 0:
         case 1: {
             std::string key = keys.empty() || in.byte() % 4 == 0 ? in.text() : keys.at(in.byte() % keys.size());
@@ -446,6 +547,9 @@ void typed_reads_check(std::string const &document, std::vector<step> const &ste
 
 inline void path_target(std::string_view const input)
 {
+    // The debug mode of libstdc++ checks the iterators of a std::vector with functions that are not constexpr, so a path
+    // that the compiler parses does not compile there. That build runs only the paths that are compiled at run time.
+#ifndef _GLIBCXX_DEBUG
     std::string const whole(input);
     typed_reads_check<"$">(whole, {});
     typed_reads_check<"$[0]">(whole, {std::int64_t{0}});
@@ -457,6 +561,7 @@ inline void path_target(std::string_view const input)
     typed_reads_check<"$.a.b">(whole, {"a", "b"});
     typed_reads_check<"$[1][0]">(whole, {std::int64_t{1}, std::int64_t{0}});
     typed_reads_check<"$['a'][-1]['b']">(whole, {"a", std::int64_t{-1}, "b"});
+#endif
 
     if (auto const any = test::make_lazy_from_copy(std::string(1, '\0'))) {
         (void)test::read_value_at_path(input, *any);

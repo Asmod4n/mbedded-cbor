@@ -275,17 +275,26 @@
 "$.123"
 "$.a.1b"
 "$.a b"
-# EDN (draft-ietf-cbor-edn-literals) tokens, so the path target reaches the literal parser inside $[...]
+
+# ══════════════════════════════════════════════════════════════════════════
+# Extended Diagnostic Notation (draft-ietf-cbor-edn-literals)
+# Every token that the parser in include/cbor/diagnostic_notation.hpp reads:
+# the string forms, the containers, the simple values, the forms of a number,
+# the encoding indicators, the comments and the escapes of a string. The path
+# target reaches the parser through a literal inside $[...], and the
+# diagnostic target reaches it through cbor::diag2cbor and cbor::parse_edn.
+# ══════════════════════════════════════════════════════════════════════════
+
 edn_hex="h'"
 edn_b64="b64'"
-edn_b32="b32'"
 edn_quote="'"
 edn_dquote="\""
 edn_map_open="{"
 edn_map_close="}"
 edn_array_open="["
 edn_array_close="]"
-edn_indefinite="_"
+edn_colon=":"
+edn_comma=","
 edn_embedded_open="<<"
 edn_embedded_close=">>"
 edn_true="true"
@@ -293,9 +302,61 @@ edn_false="false"
 edn_null="null"
 edn_undefined="undefined"
 edn_simple="simple("
+edn_close=")"
 edn_tag="1("
+edn_tag_24="24(<<"
 edn_float="1.5"
+edn_exponent="1e5"
+edn_hex_integer="0x"
+edn_hex_integer_upper="0X"
+edn_octal="0o"
+edn_binary="0b"
+edn_hex_float="0x1p3"
 edn_infinity="Infinity"
+edn_negative_infinity="-Infinity"
 edn_nan="NaN"
+edn_indefinite="_"
+edn_immediate="_i"
+edn_one_byte="_0"
+edn_two_bytes="_1"
+edn_four_bytes="_2"
+edn_eight_bytes="_3"
 edn_comment="/"
+edn_line_comment="//"
+edn_block_comment_open="/*"
+edn_block_comment_close="*/"
+edn_hash_comment="#"
+edn_escape="\\"
+edn_escape_unicode="\\u"
+edn_escape_braced="\\u{"
+edn_escape_surrogates="\\ud83d\\ude00"
+edn_escape_newline="\\n"
 edn_selector="$["
+
+# ══════════════════════════════════════════════════════════════════════════
+# Filter selectors of RFC 9535 2.3.5, as include/cbor/query.hpp reads them
+# The byte 0xe0 and above in the path part of an input of the path target
+# chooses a selector with EDN literals.
+# ══════════════════════════════════════════════════════════════════════════
+
+filter_open="[?"
+filter_current="@"
+filter_current_child="[?@."
+filter_equal="=="
+filter_not_equal="!="
+filter_less_equal="<="
+filter_greater_equal=">="
+filter_less="<"
+filter_greater=">"
+filter_and="&&"
+filter_or="||"
+filter_not="!"
+filter_paren="("
+filter_length="length("
+filter_count="count("
+filter_value="value("
+filter_match="match("
+filter_search="search("
+filter_descendant=".."
+filter_slice="[0:1:1]"
+filter_edn_selector="\xe0"

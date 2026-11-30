@@ -52,9 +52,10 @@ inline sequence_outcome read_sequence_outcome_of_bytes(std::string_view const by
 
 // These are the forms in which a piece reaches the reader. A view is copied by the reader. A std::vector<char> is taken
 // without a copy. A std::shared_ptr is held by the reader. An lvalue std::vector<char> is copied by the reader. The four
-// in turn, one per piece. The owned forms are a std::vector<char> of the exact size of the piece. They are not a
-// std::string. The inline buffer and the closing zero of a std::string would hide a read of up to 16 bytes past the
-// piece from ASan.
+// in turn, one per piece. Every form holds the piece in a std::vector<char> of the exact size of the piece, and the
+// view is a view of such a vector. They are not a std::string. The inline buffer and the closing zero of a
+// std::string would hide a read of up to 16 bytes past the piece from ASan. A view into the whole input would hide a
+// read past the piece too, because the next piece follows it there.
 enum class feed_form { view, rvalue, shared, lvalue, each_in_turn };
 
 inline constexpr std::array<feed_form, 5> feed_forms{feed_form::view, feed_form::rvalue, feed_form::shared,
@@ -66,9 +67,11 @@ inline cbor::sequence_reader feed_piece_to_reader(cbor::sequence_reader r, std::
     feed_form const used =
         form == feed_form::each_in_turn ? feed_forms[index % (feed_forms.size() - 1)] : form;
     switch (used) {
-    case feed_form::view:
-        r.feed(piece);
+    case feed_form::view: {
+        std::vector<char> const exact(piece.begin(), piece.end());
+        r.feed(std::string_view(exact.begin(), exact.end()));
         break;
+    }
     case feed_form::rvalue:
         r.feed(std::vector<char>(piece.begin(), piece.end()));
         break;
