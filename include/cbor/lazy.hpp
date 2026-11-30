@@ -135,9 +135,13 @@ private:
     std::size_t offset{};
     std::uint64_t typed_array_tag{};
 
+    static constexpr std::string_view no_bytes{""};
+
     lazy(top_level_item t, std::size_t const o, std::uint64_t const tag = {})
         : top_level(std::move(t)), offset(o), typed_array_tag(tag)
     {
+        if (top_level.encoded.data() == nullptr) [[unlikely]]
+            top_level.encoded = no_bytes;
     }
 
 public:

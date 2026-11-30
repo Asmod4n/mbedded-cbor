@@ -2581,3 +2581,47 @@ TEST_CASE("lazy: view and adopt read a range of bytes as the std::string of the 
     REQUIRE(from_u.has_value());
     CHECK_EQ(from_u->size().value(), std::size_t{2});
 }
+
+// A std::vector with no element and a std::string_view with no bytes have no buffer. Each form of the input that holds
+// no byte reads as the empty std::string reads: the lazy exists, and each read gives too_little_data.
+TEST_CASE("lazy: an input with no byte reads the same in every form")
+{
+    auto const owner = std::make_shared<std::vector<char> const>();
+    auto const text = cbor::lazy::adopt(std::string{});
+    auto const spanned = cbor::lazy::view(owner, std::span<char const>(*owner));
+    auto const shared = cbor::lazy::view(owner);
+    auto const adopted = cbor::lazy::adopt(std::vector<char>{});
+    REQUIRE(text.has_value());
+    auto const error_of = [](auto const &read) {
+        REQUIRE_FALSE(read.has_value());
+        return read.error();
+    };
+    auto const one = cbor::path::compile<cbor::lazy>("$[0]");
+    auto const many = cbor::path::compile<cbor::nodelist>("$[*]");
+    REQUIRE(one.has_value());
+    REQUIRE(many.has_value());
+    for (auto const *form : {&spanned, &shared, &adopted}) {
+        REQUIRE(form->has_value());
+        cbor::lazy const &l = **form;
+        CHECK(l.encoded().empty());
+        CHECK_EQ(error_of(l.type()), error_of(text->type()));
+        CHECK_EQ(error_of(l.type()), error::too_little_data);
+        CHECK_EQ(error_of(l.size()), error_of(text->size()));
+        CHECK_EQ(error_of(l.empty()), error_of(text->empty()));
+        CHECK_EQ(error_of(l.get<std::int64_t>()), error_of(text->get<std::int64_t>()));
+        CHECK_EQ(error_of(l.get<std::string_view>()), error_of(text->get<std::string_view>()));
+        CHECK_EQ(error_of(l.at(0)), error_of(text->at(0)));
+        CHECK_EQ(error_of(l.at("a")), error_of(text->at("a")));
+        CHECK_EQ(error_of(l.elements()), error_of(text->elements()));
+        CHECK_EQ(error_of(l.entries()), error_of(text->entries()));
+        CHECK_EQ(error_of(l.to_item()), error_of(text->to_item()));
+        CHECK_EQ(error_of(l.at_path(*one)), error_of(text->at_path(*one)));
+        CHECK_EQ(error_of(l.at_path(*many)), error_of(text->at_path(*many)));
+        CHECK_EQ(error_of(l.at_path<"$[*]", cbor::nodelist>()), error_of(text->at_path<"$[*]", cbor::nodelist>()));
+    }
+    std::string_view const view{};
+    auto const number = cbor::path::compile<std::int64_t>("$[0]");
+    REQUIRE(number.has_value());
+    CHECK_EQ(error_of(cbor::at_path(view, *number)), error::too_little_data);
+    CHECK_EQ(error_of(cbor::at_path<"$[0]", std::int64_t>(view)), error::too_little_data);
+}
