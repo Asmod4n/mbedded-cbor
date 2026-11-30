@@ -44,7 +44,6 @@ using reference_structs::trailer;
 TEST_CASE("doc reference structs: the example of the group structs")
 {
     // [structs group]
-    // person: struct { std::string name; int age; }, described by CBOR_DEFINE_TYPE_MEMBERS
     // encoded: 16 bytes, {"age": 30, "name": "ann"}
     auto const encoded = cbor::structs<person>::encode(person{"ann", 30});
     // back: a ref to person{"ann", 30}
@@ -65,7 +64,6 @@ TEST_CASE("doc reference structs: the example of the group structs")
 TEST_CASE("doc reference structs: the example of the group encode")
 {
     // [encode group]
-    // person: struct { std::string name; int age; }, described by CBOR_DEFINE_TYPE_MEMBERS
     auto const bytes = cbor::encode<person>(person{"ann", 30});  // 16 bytes, {"age": 30, "name": "ann"}
     std::string out;
     auto const n = cbor::encode(out, std::map<std::string, int>{{"a", 1}});  // 4: the bytes of {"a": 1} appended

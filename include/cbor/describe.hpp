@@ -219,6 +219,9 @@ class describe
  * A type whose name holds a comma needs a type alias.
  * The errors of cbor::member apply.
  *
+ * @param T the type that holds the member
+ * @param m the name of the member
+ *
  * @code{.example}
  * message: {"user": "ann", "level": 2}
  * call: auto const encoded = cbor::encode<account>(account{"ann", 2})
@@ -227,8 +230,6 @@ class describe
  * result: lazy of {"user": "ann", "level": 2}
  * @endcode
  *
- * @param T the type that holds the member
- * @param m the name of the member
  * @snippet doc_types.hpp CBOR_MEMBER
  * @snippet doc_reference_structs.cpp CBOR_MEMBER use
  * @see cbor::member
@@ -280,6 +281,10 @@ class describe
  * A list of more than 343 names does not compile.
  * The errors of cbor::describe_members apply.
  *
+ * @param T the type to describe
+ * @param TAG the tag of the type, or `cbor::untagged`
+ * @param ... the names of the members
+ *
  * @code{.example}
  * message: {"name": "lamp", "port": 3}
  * call: cbor::has_describe_members<device>
@@ -290,9 +295,6 @@ class describe
  * result: lazy of {"name": "lamp", "port": 3}
  * @endcode
  *
- * @param T the type to describe
- * @param TAG the tag of the type, or `cbor::untagged`
- * @param ... the names of the members
  * @snippet doc_types.hpp CBOR_DEFINE_TYPE_MEMBERS
  * @snippet doc_reference_structs.cpp CBOR_DEFINE_TYPE_MEMBERS use
  * @see CBOR_MEMBER
