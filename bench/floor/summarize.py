@@ -1,13 +1,18 @@
 # Writes the one result file of a run of bench/floor/run.sh, and prints its table.
 # Reads the run directory: the output of Google Benchmark of each arm in each kept round, the check of each arm, the
 # rounds, the gates and the context. Computes, for each row, the median and the spread of each arm, the floor (the
-# lowest median of the arms with no check), how far each arm is above the floor, the A/A noise (the two builds of the
-# library arm) and whether the floor is valid: no arm with a check is under the floor by more than the A/A noise.
+# lowest median of the arms with no check), how far each arm is above the floor, the A/A noise and whether the floor
+# is valid: no arm with a check is under the floor by more than the A/A noise.
+# The A/A noise of a row comes from the processes of the two builds of the library arm, which run the same code. They
+# are split into two halves in many ways, and each split gives the difference of the two medians. The noise is the
+# difference that 95 of 100 splits stay under. One process of a binary can be about 15 % slower than the next process
+# of the same binary, so the one difference between the two builds says too little.
 # Reads every head of each message a second time here, from RFC 8949 section 3, and compares the CRC32C.
 # usage: python3 -I summarize.py <run directory> <directory of .cbor files> <result file>
 import glob
 import json
 import os
+import random
 import statistics
 import sys
 import time
@@ -39,6 +44,9 @@ MAJOR_BYTE_STRING = 2
 MAJOR_TEXT_STRING = 3
 ARGUMENT_BYTES_IN_DIGEST = 8
 QUARTILES = 4
+SPLITS_OF_THE_AA_PROCESSES = 2000
+SPLITS_UNDER_THE_NOISE_PERCENT = 95
+SEED_OF_THE_SPLITS = 1
 
 
 def crc32c_table():
@@ -119,9 +127,10 @@ def cells_of(run, rounds):
                     continue
                 _, name, row = b["run_name"].split("/")[:3]
                 cell = cells.setdefault(name, {}).setdefault(row, {}).setdefault(arm, {
-                    "ns_per_message": [], "minor_faults": 0, "major_faults": 0,
+                    "ns_per_message": {}, "minor_faults": 0, "major_faults": 0,
                     "messages_per_sample": int(b["messages"]), "message_bytes": int(b["message_bytes"])})
-                cell["ns_per_message"].append(round(b["real_time"] / b["messages"], 3))
+                cell["ns_per_message"].setdefault(r["attempt"], []).append(
+                    round(b["real_time"] / b["messages"], 3))
                 cell["minor_faults"] += int(b["minor_faults"])
                 cell["major_faults"] += int(b["major_faults"])
     return cells
@@ -131,10 +140,26 @@ def percent(a, b):
     return round(100.0 * (a - b) / b, 2)
 
 
+def all_samples(processes):
+    return [t for process in processes for t in process]
+
+
+def aa_noise_percent(processes):
+    shuffled, differences, half = list(processes), [], len(processes) // 2
+    order = random.Random(SEED_OF_THE_SPLITS)
+    for _ in range(SPLITS_OF_THE_AA_PROCESSES):
+        order.shuffle(shuffled)
+        differences.append(abs(percent(statistics.median(all_samples(shuffled[:half])),
+                                       statistics.median(all_samples(shuffled[half:])))))
+    differences.sort()
+    return differences[len(differences) * SPLITS_UNDER_THE_NOISE_PERCENT // 100 - 1]
+
+
 def row_of(arms):
     out = {"arms": {}}
     for arm, cell in arms.items():
-        t = sorted(cell["ns_per_message"])
+        processes = list(cell["ns_per_message"].values())
+        t = sorted(all_samples(processes))
         q = statistics.quantiles(t, n=QUARTILES)
         out["arms"][arm] = {"samples": len(t), "median_ns_per_message": round(statistics.median(t), 3),
                             "minimum": t[0], "maximum": t[-1], "first_quartile": round(q[0], 3),
@@ -143,14 +168,18 @@ def row_of(arms):
                             "minor_faults_in_all_samples": cell["minor_faults"],
                             "major_faults_in_all_samples": cell["major_faults"],
                             "messages_per_sample": cell["messages_per_sample"], "message_bytes": cell["message_bytes"],
-                            "ns_per_message_of_each_sample": cell["ns_per_message"]}
+                            "median_of_each_process": [round(statistics.median(p), 3) for p in processes],
+                            "ns_per_message_of_each_sample_by_process": processes}
     median = {arm: out["arms"][arm]["median_ns_per_message"] for arm in out["arms"]}
     floor_arm = min(UNCHECKED_ARMS, key=lambda arm: median[arm])
-    noise = abs(percent(median["library_again"], median["library"]))
+    noise = aa_noise_percent(list(arms["library"]["ns_per_message"].values()) +
+                             list(arms["library_again"]["ns_per_message"].values()))
     under = [arm for arm in CHECKED_ARMS if percent(median[floor_arm], median[arm]) > noise]
     out.update({"floor_arm": floor_arm, "floor_median_ns_per_message": median[floor_arm],
                 "percent_above_the_floor": {arm: percent(median[arm], median[floor_arm]) for arm in median},
-                "aa_noise_percent": noise, "checked_arms_under_the_floor_by_more_than_the_noise": under,
+                "aa_noise_percent": noise,
+                "library_again_above_library_percent": percent(median["library_again"], median["library"]),
+                "checked_arms_under_the_floor_by_more_than_the_noise": under,
                 "floor": "VALID" if not under else "NOT VALID"})
     return out
 
@@ -197,8 +226,10 @@ def main():
                "row reads one copy again and again. The digest of --check is not computed in a timed call; the "
                "timed call gives its result to benchmark::DoNotOptimize. The estimator is the median of all samples "
                "of an arm in all kept rounds. The floor of a row is the lowest median of hand and hand_wide. The "
-               "A/A noise of a row is the difference of the medians of library and library_again. A row is VALID "
-               "when no arm with a check is under the floor by more than that noise.",
+               "A/A noise of a row: the processes of library and library_again run the same code; they are split "
+               "into two halves in %d ways, each split gives the difference of the two medians, and the noise is "
+               "the difference that %d of 100 splits stay under. A row is VALID when no arm with a check is under "
+               "the floor by more than that noise." % (SPLITS_OF_THE_AA_PROCESSES, SPLITS_UNDER_THE_NOISE_PERCENT),
         "arms": ARM_IS, "floor": "VALID" if not reasons else "NOT VALID", "not_valid_because": reasons,
         "rounds_kept": kept, "rounds": rounds, "check": check, "rows": rows, "context": context,
     }, open(result, "w"), indent=1)
