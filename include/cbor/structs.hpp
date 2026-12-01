@@ -1964,47 +1964,6 @@ class basic_generic
         return at;
     }
 
-    CBOR_ALWAYS_INLINE static std::size_t put_head(std::span<char> const out, std::size_t const at, major_type const major,
-                                                   std::uint64_t const argument)
-    {
-        return detail::heads::write_head(out, at, major, argument);
-    }
-
-    CBOR_ALWAYS_INLINE static std::size_t put_head(std::span<char> const out, std::size_t const at, major_type const major,
-                                                   std::uint8_t const info, std::uint64_t const argument)
-    {
-        return detail::heads::write_head(out, at, major, info, argument);
-    }
-
-    CBOR_ALWAYS_INLINE static std::size_t put_simple(std::span<char> const out, std::size_t const at,
-                                                     simple_value const value)
-    {
-        out.subspan(at).front() = detail::heads::initial_byte(major_type::simple, std::to_underlying(value));
-        return at + detail::heads::initial_byte_size;
-    }
-
-    CBOR_ALWAYS_INLINE static std::size_t put_bytes(std::span<char> const out, std::size_t const at,
-                                                    std::span<char const> const bytes)
-    {
-        std::ranges::copy(bytes, out.subspan(at, bytes.size()).begin());
-        return at + bytes.size();
-    }
-
-    CBOR_ALWAYS_INLINE static std::size_t put_bytes(std::span<char> const out, std::size_t const at,
-                                                    std::span<std::byte const> const bytes)
-    {
-        std::ranges::copy(bytes, std::as_writable_bytes(out.subspan(at, bytes.size())).begin());
-        return at + bytes.size();
-    }
-
-    template <class E>
-    CBOR_ALWAYS_INLINE static std::size_t put_typed_array_element(std::span<char> const out, std::size_t const at,
-                                                                  E const e)
-    {
-        detail::reflection::write_typed_array_element<E>(out.subspan(at).template first<sizeof(E)>(), e);
-        return at + sizeof(E);
-    }
-
     struct edn_out {
         detail::edn_text &text;
     };
@@ -2043,9 +2002,10 @@ class basic_generic
     template <class E>
     static std::size_t put_typed_array_element(edn_out const out, std::size_t const at, E const e)
     {
-        std::array<char, sizeof(E)> element;
-        detail::reflection::write_typed_array_element<E>(std::span<char, sizeof(E)>(element), e);
-        out.text.write_payload(std::string_view(element));
+        auto little = std::bit_cast<std::array<char, sizeof(E)>>(e);
+        if constexpr (std::endian::native == std::endian::big)
+            std::ranges::reverse(little);
+        out.text.write_payload(std::string_view(little));
         return at;
     }
 
@@ -2084,24 +2044,24 @@ class basic_generic
         return grow(out, at, need);
     }
 
-    template <class Target>
-    CBOR_ALWAYS_INLINE static std::span<char> written_part(bytes_sink<Target> const out,
-                                                           std::size_t const end)
+    template <class Target, class Write>
+    CBOR_ALWAYS_INLINE static std::size_t put_into_room(bytes_sink<Target> const out, std::size_t const at,
+                                                        std::size_t const need, Write const &write)
     {
-        if constexpr (requires { out.bytes.resize(std::size_t{}); })
-            return std::span<char>(out.bytes);
-        else
-            return std::span<char>(out.bytes).first(end);
+        if (!room(out, at, need)) [[unlikely]]
+            return at;
+        constexpr bool grows = requires { out.bytes.resize(std::size_t{}); };
+        std::size_t used = at;
+        if (!detail::sink<grows>::write_into(std::span(out.bytes), used, write)) [[unlikely]]
+            out.failure = error::no_buffer_space;
+        return used;
     }
 
     template <class Target>
     CBOR_ALWAYS_INLINE static std::size_t put_head(bytes_sink<Target> const out, std::size_t const at,
                                                    major_type const major, std::uint64_t const argument)
     {
-        std::size_t const need = detail::heads::head_size(argument);
-        if (!room(out, at, need)) [[unlikely]]
-            return 0;
-        return put_head(written_part(out, at + need), at, major, argument);
+        return put_head(out, at, major, detail::heads::preferred_argument_info(argument), argument);
     }
 
     template <class Target>
@@ -2109,37 +2069,36 @@ class basic_generic
                                                    major_type const major, std::uint8_t const info,
                                                    std::uint64_t const argument)
     {
-        std::size_t const need = detail::heads::initial_byte_size + detail::heads::argument_size(info);
-        if (!room(out, at, need)) [[unlikely]]
-            return 0;
-        return put_head(written_part(out, at + need), at, major, info, argument);
+        detail::head const h = detail::head::of(std::to_underlying(major), info, argument);
+        return put_into_room(out, at, h.size(), [h](auto s) noexcept { return write_head(std::move(s), h); }) - at;
     }
 
     template <class Target>
     CBOR_ALWAYS_INLINE static std::size_t put_simple(bytes_sink<Target> const out, std::size_t const at,
                                                      simple_value const value)
     {
-        if (!room(out, at, detail::heads::initial_byte_size)) [[unlikely]]
-            return at;
-        return put_simple(std::span<char>(out.bytes), at, value);
+        std::array<std::byte, detail::head::initial_byte_size> const initial{
+            std::byte{detail::head::of(std::to_underlying(major_type::simple), std::to_underlying(value), 0).initial}};
+        return put_into_room(out, at, initial.size(),
+                             [&initial](auto s) noexcept { return std::move(s).put(initial); });
     }
 
     template <class Target, class Bytes>
     CBOR_ALWAYS_INLINE static std::size_t put_bytes(bytes_sink<Target> const out, std::size_t const at,
                                                     Bytes const bytes)
     {
-        if (!room(out, at, bytes.size())) [[unlikely]]
-            return at;
-        return put_bytes(std::span<char>(out.bytes), at, bytes);
+        return put_into_room(out, at, bytes.size(), [bytes](auto s) noexcept { return std::move(s).put(bytes); });
     }
 
     template <class Target, class E>
     CBOR_ALWAYS_INLINE static std::size_t put_typed_array_element(bytes_sink<Target> const out,
                                                                   std::size_t const at, E const e)
     {
-        if (!room(out, at, sizeof(E))) [[unlikely]]
-            return at;
-        return put_typed_array_element(std::span<char>(out.bytes), at, e);
+        auto little = std::bit_cast<std::array<std::byte, sizeof(E)>>(e);
+        if constexpr (std::endian::native == std::endian::big)
+            std::ranges::reverse(little);
+        return put_into_room(out, at, little.size(),
+                             [&little](auto s) noexcept { return std::move(s).put(little); });
     }
 
     template <class Objects>
@@ -2257,11 +2216,20 @@ class basic_generic
         return written;
     }
 
+    template <class P>
+    CBOR_ALWAYS_INLINE static decltype(auto) target_of(P const &pointer) noexcept
+    {
+        if constexpr (std::is_pointer_v<P>)
+            return detail::pointee(pointer);
+        else
+            return *pointer;
+    }
+
     template <class Objects, class P>
     static std::expected<std::size_t, error> write_reference(null_sink<Objects> const out, std::size_t const at,
                                                              P const &pointer)
     {
-        identity const id = identity_of(*pointer);
+        identity const id = identity_of(target_of(pointer));
         if constexpr (is_smart_pointer<P>) {
             if (out.objects.on_path.contains(id)) [[unlikely]]
                 return std::unexpected(error::cyclic_data_structure);
@@ -2269,16 +2237,16 @@ class basic_generic
             out.objects.targets.insert(id);
             return at;
         }
-        return write_generic(out, at, *pointer);
+        return write_generic(out, at, target_of(pointer));
     }
 
     template <class Inner, class Objects, class P>
     static std::expected<std::size_t, error> write_reference(marking_sink<Inner, Objects> const out, std::size_t at,
                                                              P const &pointer)
     {
-        auto const open = out.objects.open.find(identity_of(*pointer));
+        auto const open = out.objects.open.find(identity_of(target_of(pointer)));
         if (open == out.objects.open.end())
-            return write_generic(out, at, *pointer);
+            return write_generic(out, at, target_of(pointer));
         at += put_head(out, at, major_type::tag, std::to_underlying(rfc8949::tag_number::sharedref));
         return at + put_head(out, at, major_type::unsigned_integer, open->second);
     }
@@ -2316,7 +2284,7 @@ class basic_generic
             if constexpr (tracked_in<Out, pointee_t<U>>)
                 return write_reference(out, at, value);
             else
-                return write_generic(out, at, *value);
+                return write_generic(out, at, target_of(value));
         } else if constexpr (std::same_as<U, simple_value>) {
             return at + put_head(out, at, major_type::simple, std::to_underlying(value));
 #ifdef CBOR_HAS_INT128
@@ -2511,16 +2479,65 @@ class basic_generic
         return cycle_marks<T>{std::move(search.targets), {}, 0};
     }
 
-    template <class Target>
-    CBOR_ALWAYS_INLINE static std::expected<std::size_t, error> append_message(Target &&out,
-                                                                               std::string const &encoded)
+    template <class Bytes, class Write>
+    CBOR_ALWAYS_INLINE static std::expected<std::size_t, error> end_of_written(Bytes &bytes, std::size_t const first,
+                                                                               Write const &write)
     {
-        decltype(auto) message = detail::message_of(out, encoded.size());
-        if (auto const r = message.append(encoded); !r) [[unlikely]]
-            return std::unexpected(detail::validity::writer_error(r.error()));
-        if (auto const r = message.done(encoded.size()); !r) [[unlikely]]
-            return std::unexpected(detail::validity::writer_error(r.error()));
-        return encoded.size();
+        error failure{};
+        auto const end = write(bytes_sink<Bytes>{bytes, failure}, first);
+        if (!end) [[unlikely]]
+            return std::unexpected(end.error());
+        if (failure != error{}) [[unlikely]]
+            return std::unexpected(failure);
+        return *end;
+    }
+
+    template <class Write>
+    CBOR_ALWAYS_INLINE static std::expected<std::string, error> written_to_string(Write const &write)
+    {
+        std::string out;
+        auto const end = end_of_written(out, 0, write);
+        if (!end) [[unlikely]]
+            return std::unexpected(end.error());
+        out.resize(*end);
+        return out;
+    }
+
+    template <class Target, class Write>
+    CBOR_ALWAYS_INLINE static std::expected<std::size_t, error> written_into(Target &&out, Write const &write)
+    {
+        using U = std::remove_cvref_t<Target>;
+        if constexpr (!detail::byte_container<U> && requires { typename U::element_type; } &&
+                      requires { std::span(out); }) {
+            std::span bytes(out);
+            return end_of_written(bytes, 0, write);
+        } else if constexpr (detail::byte_container<U>) {
+            struct appended {
+                U &bytes;
+                std::size_t size;
+
+                ~appended()
+                {
+                    bytes.resize(size);
+                }
+            } whole{out, std::ranges::size(out)};
+            std::size_t const kept = whole.size;
+            auto const end = end_of_written(out, kept, write);
+            if (!end) [[unlikely]]
+                return std::unexpected(end.error());
+            whole.size = *end;
+            return *end - kept;
+        } else {
+            auto const encoded = written_to_string(write);
+            if (!encoded) [[unlikely]]
+                return std::unexpected(encoded.error());
+            decltype(auto) writer = out.allocate(encoded->size());
+            if (auto const r = writer.append(std::string_view(*encoded)); !r) [[unlikely]]
+                return std::unexpected(detail::validity::writer_error(r.error()));
+            if (auto const r = writer.done(encoded->size()); !r) [[unlikely]]
+                return std::unexpected(detail::validity::writer_error(r.error()));
+            return encoded->size();
+        }
     }
 
 public:
@@ -2544,36 +2561,15 @@ public:
     template <class T>
     CBOR_ALWAYS_INLINE static std::expected<std::string, error> encode_to_string(T const &value)
     {
-        std::string out;
-        error failure{};
-        auto const written = write_generic(bytes_sink<std::string>{out, failure}, 0, value);
-        if (!written) [[unlikely]]
-            return std::unexpected(written.error());
-        if (failure != error{}) [[unlikely]]
-            return std::unexpected(failure);
-        out.resize(*written);
-        return out;
+        return written_to_string(
+            [&value](auto const out, std::size_t const at) { return write_generic(out, at, value); });
     }
 
     template <class Target, class T>
     CBOR_ALWAYS_INLINE static std::expected<std::size_t, error> encode_into(Target &&out, T const &value)
     {
-        using U = std::remove_cvref_t<Target>;
-        if constexpr (!detail::byte_container<U> && requires { std::span<char>(out); }) {
-            std::span<char> bytes(out);
-            error failure{};
-            auto const written = write_generic(bytes_sink<std::span<char>>{bytes, failure}, 0, value);
-            if (!written) [[unlikely]]
-                return std::unexpected(written.error());
-            if (failure != error{}) [[unlikely]]
-                return std::unexpected(failure);
-            return *written;
-        } else {
-            auto const encoded = encode_to_string(value);
-            if (!encoded) [[unlikely]]
-                return std::unexpected(encoded.error());
-            return append_message(std::forward<Target>(out), *encoded);
-        }
+        return written_into(std::forward<Target>(out),
+                            [&value](auto const bytes, std::size_t const at) { return write_generic(bytes, at, value); });
     }
 
     template <class T>
@@ -2585,43 +2581,24 @@ public:
             auto marks = marks_of(value);
             if (!marks) [[unlikely]]
                 return std::unexpected(marks.error());
-            std::string out;
-            error failure{};
-            auto const written =
-                write_generic(marking_sink<bytes_sink<std::string>, cycle_marks<T>>{{out, failure}, *marks}, 0, value);
-            if (!written) [[unlikely]]
-                return std::unexpected(written.error());
-            if (failure != error{}) [[unlikely]]
-                return std::unexpected(failure);
-            out.resize(*written);
-            return out;
+            return written_to_string([&value, &marks](auto const out, std::size_t const at) {
+                return write_generic(marking_sink<decltype(out), cycle_marks<T>>{out, *marks}, at, value);
+            });
         }
     }
 
     template <class Target, class T>
     static std::expected<std::size_t, error> encode_cycles_into(Target &&out, T const &value)
     {
-        using U = std::remove_cvref_t<Target>;
         if constexpr (!holds_pointer<T>) {
             return encode_into(std::forward<Target>(out), value);
-        } else if constexpr (!detail::byte_container<U> && requires { std::span<char>(out); }) {
+        } else {
             auto marks = marks_of(value);
             if (!marks) [[unlikely]]
                 return std::unexpected(marks.error());
-            std::span<char> bytes(out);
-            error failure{};
-            auto const written = write_generic(
-                marking_sink<bytes_sink<std::span<char>>, cycle_marks<T>>{{bytes, failure}, *marks}, 0, value);
-            if (!written) [[unlikely]]
-                return std::unexpected(written.error());
-            if (failure != error{}) [[unlikely]]
-                return std::unexpected(failure);
-            return *written;
-        } else {
-            auto const encoded = encode_cycles_to_string(value);
-            if (!encoded) [[unlikely]]
-                return std::unexpected(encoded.error());
-            return append_message(std::forward<Target>(out), *encoded);
+            return written_into(std::forward<Target>(out), [&value, &marks](auto const bytes, std::size_t const at) {
+                return write_generic(marking_sink<decltype(bytes), cycle_marks<T>>{bytes, *marks}, at, value);
+            });
         }
     }
 };

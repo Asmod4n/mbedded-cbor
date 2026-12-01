@@ -346,15 +346,32 @@ oracle::tree_reading read_parse_edn(std::string_view const text)
     }
 }
 
+// Writes a value into the outputs that are not a new std::string: after the bytes that a std::string already
+// holds, into a span of the exact size, into a span that is one byte too short and into a span of no bytes. The
+// text holds the count or the error of each and the bytes that the first two wrote. A span has its own buffer of
+// the exact size, so the sanitizer sees a write past it.
+template <class Into>
+std::string other_outputs(std::size_t const size, Into const &into)
+{
+    std::string after = "kept";
+    std::string report = std::to_string(count_or_error(into(after))) + ' ';
+    std::vector<char> exact(size);
+    report += std::to_string(count_or_error(into(std::span<char>(exact)))) + ' ';
+    std::vector<char> narrow(size == 0 ? 0 : size - 1);
+    report += std::to_string(count_or_error(into(std::span<char>(narrow)))) + ' ';
+    report += std::to_string(count_or_error(into(std::span<char>()))) + ' ';
+    return report + after + std::string(exact.begin(), exact.end());
+}
+
 // A value that a decode gave is compared by the bytes that the encoder of the same library writes for it. The
 // write path of both libraries is the same code, so equal bytes say equal values. An error of the encoder is
 // shown as a negative number, so that it does not meet an error of the decoder.
-template <class Written>
-oracle::value_reading value_as_bytes(Written const &written)
+template <class Written, class Into>
+oracle::value_reading value_as_bytes(Written const &written, Into const &into)
 {
     if (!written)
-        return {-static_cast<int>(written.error()), {}, false};
-    return {0, *written, false};
+        return {-static_cast<int>(written.error()), {}, false, {}};
+    return {0, *written, false, other_outputs(written->size(), into)};
 }
 
 template <class T>
@@ -363,10 +380,11 @@ oracle::value_reading read_structs(std::string_view const encoded)
     try {
         auto const value = cbor::structs<T>::decode(std::string(encoded));
         if (!value)
-            return {static_cast<int>(value.error()), {}, false};
-        return value_as_bytes(cbor::encode<T>(**value));
+            return {static_cast<int>(value.error()), {}, false, {}};
+        return value_as_bytes(cbor::encode<T>(**value),
+                              [&value](auto &&out) { return cbor::encode<T>(out, **value); });
     } catch (std::exception const &) {
-        return {0, {}, true};
+        return {0, {}, true, {}};
     }
 }
 
@@ -376,10 +394,11 @@ oracle::value_reading read_structs_cycles(std::string_view const encoded)
     try {
         auto const value = cbor::structs<T>::decode_cycles(std::string(encoded));
         if (!value)
-            return {static_cast<int>(value.error()), {}, false};
-        return value_as_bytes(cbor::encode_cycles<T>(**value));
+            return {static_cast<int>(value.error()), {}, false, {}};
+        return value_as_bytes(cbor::encode_cycles<T>(**value),
+                              [&value](auto &&out) { return cbor::encode_cycles<T>(out, **value); });
     } catch (std::exception const &) {
-        return {0, {}, true};
+        return {0, {}, true, {}};
     }
 }
 
@@ -389,10 +408,11 @@ oracle::value_reading read_schema(std::string_view const encoded)
     try {
         auto const value = cbor::schema<T>::decode(std::string(encoded));
         if (!value)
-            return {static_cast<int>(value.error()), {}, false};
-        return value_as_bytes(cbor::schema<T>::encode(**value));
+            return {static_cast<int>(value.error()), {}, false, {}};
+        return value_as_bytes(cbor::schema<T>::encode(**value),
+                              [&value](auto &&out) { return cbor::schema<T>::encode(out, **value); });
     } catch (std::exception const &) {
-        return {0, {}, true};
+        return {0, {}, true, {}};
     }
 }
 
@@ -402,10 +422,11 @@ oracle::value_reading read_schema_unverified(std::string_view const encoded)
     try {
         auto const value = cbor::schema<T>::unverified_decode(std::string(encoded));
         if (!value)
-            return {static_cast<int>(value.error()), {}, false};
-        return value_as_bytes(cbor::schema<T>::encode(**value));
+            return {static_cast<int>(value.error()), {}, false, {}};
+        return value_as_bytes(cbor::schema<T>::encode(**value),
+                              [&value](auto &&out) { return cbor::schema<T>::encode(out, **value); });
     } catch (std::exception const &) {
-        return {0, {}, true};
+        return {0, {}, true, {}};
     }
 }
 

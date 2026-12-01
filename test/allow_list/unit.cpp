@@ -599,3 +599,20 @@ std::size_t every_public_form_of_schema(std::string_view const encoded)
     return every_public_form_of<form>(encoded) + every_public_form_of<cbor::static_dictionary<unit::car>>(encoded) +
            form::fixed_size() + form::description().size() + form::member_offset<&unit::car::balance>();
 }
+
+// Each public form that writes a C++ value: into a new std::string, after the bytes of a std::string, into a span
+// and into a writer, with and without the marks of a cycle, and as text.
+std::size_t every_public_write_of_structs(unit::every_form const &value, unit::ring const &first)
+{
+    std::string text;
+    std::array<char, 64> narrow{};
+    std::string through_writer;
+    std::size_t sizes = cbor::encode(value).value_or(std::string()).size() + cbor::encode(text, value).value_or(0) +
+                        cbor::encode(std::span<char>(narrow), value).value_or(0) +
+                        cbor::encode(writer_target{&through_writer}, value).value_or(0);
+    sizes += cbor::encode_cycles(first).value_or(std::string()).size() + cbor::encode_cycles(text, first).value_or(0) +
+             cbor::encode_cycles(std::span<char>(narrow), first).value_or(0) +
+             cbor::encode_cycles(writer_target{&through_writer}, first).value_or(0);
+    sizes += cbor::to_edn(value).value_or(std::string()).size();
+    return sizes;
+}

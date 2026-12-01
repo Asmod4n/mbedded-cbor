@@ -33,6 +33,8 @@ struct value_reading {
     int error;
     std::string written;
     bool threw;
+    // The count or the error of the same value into each other output, and the bytes that they wrote.
+    std::string other;
 
     bool operator==(value_reading const &) const = default;
 };

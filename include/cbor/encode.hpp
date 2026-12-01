@@ -122,7 +122,6 @@ private:
 #endif
 
     static bytes part_of_block(std::span<char const> block, std::size_t first, std::size_t size) noexcept;
-    static head head_with(major_type major, std::uint8_t info, std::uint64_t argument) noexcept;
     static head head_of(item const node) noexcept;
     static head head_of(item const node, cbor::type t) noexcept;
     static std::optional<detail::heads::head> integer_of_bignum(item const node) noexcept;
@@ -433,13 +432,6 @@ inline detail::bytes detail::encoding::part_of_block(std::span<char const> const
                                         });
 }
 
-inline detail::head detail::encoding::head_with(major_type const major, std::uint8_t const info,
-                                                std::uint64_t const argument) noexcept
-{
-    return {argument,
-            static_cast<std::uint8_t>(std::to_underlying(major) << head::additional_information_bits | info)};
-}
-
 inline detail::head detail::encoding::head_of(item const node) noexcept
 {
     return head_of(node, node.type());
@@ -450,41 +442,41 @@ inline detail::head detail::encoding::head_of(item const node, cbor::type const 
     std::uint8_t const info = node.additional_information();
     switch (t) {
     case cbor::type::unsigned_integer:
-        return head_with(major_type::unsigned_integer, info, node.argument());
+        return head::of(std::to_underlying(major_type::unsigned_integer), info, node.argument());
     case cbor::type::negative_integer:
-        return head_with(major_type::negative_integer, info, node.argument());
+        return head::of(std::to_underlying(major_type::negative_integer), info, node.argument());
     case cbor::type::byte_string:
-        return head_with(major_type::byte_string, info, node.length());
+        return head::of(std::to_underlying(major_type::byte_string), info, node.length());
     case cbor::type::text_string:
-        return head_with(major_type::text_string, info, node.length());
+        return head::of(std::to_underlying(major_type::text_string), info, node.length());
     case cbor::type::array:
-        return head_with(major_type::array, info, node.length());
+        return head::of(std::to_underlying(major_type::array), info, node.length());
     case cbor::type::map:
-        return head_with(major_type::map, info, node.length());
+        return head::of(std::to_underlying(major_type::map), info, node.length());
     case cbor::type::unsigned_bignum:
     case cbor::type::negative_bignum:
     case cbor::type::tag:
     case cbor::type::typed_array:
-        return head_with(major_type::tag, info, node.node().m_value);
+        return head::of(std::to_underlying(major_type::tag), info, node.node().m_value);
     case cbor::type::shared_reference:
-        return head_with(major_type::tag,
+        return head::of(std::to_underlying(major_type::tag),
                          detail::heads::preferred_argument_info(std::to_underlying(rfc8949::tag_number::sharedref)),
                          std::to_underlying(rfc8949::tag_number::sharedref));
     case cbor::type::false_value:
     case cbor::type::true_value:
     case cbor::type::null:
     case cbor::type::undefined:
-        return head_with(major_type::simple, info, info);
+        return head::of(std::to_underlying(major_type::simple), info, info);
     case cbor::type::simple_value:
-        return head_with(major_type::simple, info, node.node().m_value);
+        return head::of(std::to_underlying(major_type::simple), info, node.node().m_value);
     case cbor::type::half_float:
     case cbor::type::single_float:
     case cbor::type::double_float:
-        return head_with(major_type::simple, info,
+        return head::of(std::to_underlying(major_type::simple), info,
                          detail::ieee754::encode_float(static_cast<rfc8949::simple_information>(info),
                                                        std::bit_cast<double>(node.node().m_value)));
     }
-    return head_with(major_type::simple, info, info);
+    return head::of(std::to_underlying(major_type::simple), info, info);
 }
 
 template <class F>
@@ -553,7 +545,7 @@ std::expected<void, error> detail::encoding::write_items(Out &out, item const ro
         cbor::type const t = node.type();
         if (t == cbor::type::unsigned_bignum || t == cbor::type::negative_bignum) [[unlikely]]
             if (auto const integer = integer_of_bignum(node)) {
-                if (!out.head(head_with(integer->major, integer->info, integer->argument))) [[unlikely]]
+                if (!out.head(head::of(std::to_underlying(integer->major), integer->info, integer->argument))) [[unlikely]]
                     return std::unexpected(out.failure());
                 at += node.descendants().size();
                 continue;
@@ -631,7 +623,7 @@ class detail::encoding::depth_first_search
             ++marks;
         }
         if (auto const integer = integer_of_bignum(node)) [[unlikely]] {
-            if (!out.head(head_with(integer->major, integer->info, integer->argument))) [[unlikely]]
+            if (!out.head(head::of(std::to_underlying(integer->major), integer->info, integer->argument))) [[unlikely]]
                 return std::unexpected(out.failure());
             return marks;
         }
@@ -666,7 +658,7 @@ class detail::encoding::depth_first_search
         if (path_in_map) [[unlikely]] {
             if (auto const at = open.find(next.index); at != open.end()) {
                 if (!out.head(preferred_head_of_tag(rfc8949::tag_number::sharedref)) ||
-                    !out.head(head_with(major_type::unsigned_integer,
+                    !out.head(head::of(std::to_underlying(major_type::unsigned_integer),
                                         detail::heads::preferred_argument_info(at->second), at->second))) [[unlikely]]
                     return std::unexpected(out.failure());
                 return marks;
@@ -677,7 +669,7 @@ class detail::encoding::depth_first_search
 
     static head preferred_head_of_tag(rfc8949::tag_number const number) noexcept
     {
-        return head_with(major_type::tag, detail::heads::preferred_argument_info(std::to_underlying(number)),
+        return head::of(std::to_underlying(major_type::tag), detail::heads::preferred_argument_info(std::to_underlying(number)),
                          std::to_underlying(number));
     }
 
@@ -736,7 +728,7 @@ std::expected<std::size_t, error> detail::encoding::write_into_target(Target &&t
         if (!walked) [[unlikely]]
             return std::unexpected(walked.error());
         if (!fits) [[unlikely]]
-            return std::unexpected(error::no_buffer_space);
+            return std::unexpected(error::value_too_large);
         return measured.bytes;
     } else {
         decltype(auto) writer = target.allocate(0);

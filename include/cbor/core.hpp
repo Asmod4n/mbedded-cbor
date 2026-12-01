@@ -65,6 +65,12 @@ constexpr std::size_t saturating_add(std::size_t const a, std::size_t const b) n
     return b > most - a ? most : a + b;
 }
 
+template <class T>
+[[nodiscard]] constexpr T &pointee(T *const pointer) noexcept
+{
+    return *pointer;
+}
+
 template <std::size_t N>
 class fixed
 {
@@ -472,6 +478,11 @@ struct head {
         return initial == simple_value_follows && argument < simple_value_one_byte_min;
     }
 
+    static constexpr head of(unsigned const major, unsigned const info, std::uint64_t const argument) noexcept
+    {
+        return {argument, static_cast<std::uint8_t>(major << additional_information_bits | info)};
+    }
+
     constexpr std::size_t size() const noexcept
     {
         unsigned const i = info();
@@ -575,6 +586,24 @@ public:
         return {std::copy(run.first, run.last, at), end};
     }
 
+    template <std::size_t N>
+    [[nodiscard]] constexpr sink put(std::array<std::byte, N> const &value) && noexcept
+    {
+        if (left() < N) [[unlikely]]
+            return fail();
+        return {std::copy_n(value.begin(), N, at), end};
+    }
+
+    template <class B, std::size_t Extent>
+        requires std::same_as<B, char> || std::same_as<B, unsigned char> || std::same_as<B, std::byte>
+    [[nodiscard]] sink put(std::span<B const, Extent> const run) && noexcept
+    {
+        std::span<std::byte const> const from = std::as_bytes(run);
+        if (left() < from.size()) [[unlikely]]
+            return fail();
+        return {std::copy(from.begin(), from.end(), at), end};
+    }
+
     template <class B, std::size_t Extent, class Write>
         requires std::same_as<B, char> || std::same_as<B, unsigned char> || std::same_as<B, std::byte>
     [[nodiscard]] static constexpr bool write_into(std::span<B, Extent> const out, std::size_t &used, Write const &write) noexcept(
@@ -596,6 +625,8 @@ public:
     {
         std::size_t const kept = out.size();
         std::size_t const grown = saturating_add(saturating_add(kept, bound), room_of_wide_store);
+        if (grown > out.max_size()) [[unlikely]]
+            return false;
         if constexpr (noexcept(write(std::declval<sink>())) && requires { out.resize_and_overwrite(grown, overwrite<Container, Write>{write, kept, false}); }) {
             overwrite<Container, Write> op{write, kept, false};
             out.resize_and_overwrite(grown, std::ref(op));
