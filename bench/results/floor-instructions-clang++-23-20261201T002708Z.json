@@ -1,0 +1,38 @@
+{
+ "name": "floor-instructions-clang++-23",
+ "time": "20261201T002708Z",
+ "commit": "0c1fab6c4e7e39f86fbf7ec449f6d3d49262c290",
+ "bench": [
+  "bench/floor/floor.cpp",
+  "bench/floor/count.sh"
+ ],
+ "what": "instructions (Ir of callgrind) of one call of read_every_head (heads) and of one call of skip_every_item (skip) on the message bench/docs/records.cbor, with everything that the call calls",
+ "how": "each arm is a static binary; callgrind of the host counts only inside the function (--toggle-collect). The build is -march=x86-64-v3 and static, not the timed build (-march=x86-64-v4, -fPIE -pie, shared libraries): valgrind runs no AVX-512, and the host does not have the libraries of the image. A count is not a time. TinyCBOR has no count: the image holds no static library of it. bench/docs holds no carsales message; records is the message of records that it holds.",
+ "flags": "-std=c++26 -O2 -march=x86-64-v3 -DNDEBUG -DCOUNT_ONLY -falign-functions=64 -falign-loops=64 -static",
+ "compiler": "Debian clang version 23.1.6 (1)",
+ "valgrind": "valgrind-3.22.0",
+ "kernel": "6.18.44-fc-v880",
+ "input": "records",
+ "instructions_of_one_call": {
+  "library": {
+   "heads": 1747246,
+   "output": "count library records size=329443 heads=0 sum=0",
+   "skip": 1747247
+  },
+  "hand": {
+   "heads": 1057904,
+   "output": "count hand records size=329443 heads=40001 sum=16040019946073668527",
+   "skip": 937890
+  },
+  "hand_wide": {
+   "heads": 1073944,
+   "output": "count hand_wide records size=329443 heads=40001 sum=16040019946073668527",
+   "skip": 953928
+  },
+  "hand_checked": {
+   "heads": 1221291,
+   "output": "count hand_checked records size=329443 heads=40001 sum=16040019946073668527",
+   "skip": 1101276
+  }
+ }
+}
