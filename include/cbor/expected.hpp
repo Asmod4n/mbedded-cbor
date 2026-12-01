@@ -1,7 +1,7 @@
 /**
  * @file
  * Gives cbor::expected, the value or the error that a read of cbor::schema gives.
- * It is a std::expected that checks each read of its state and gives the members of a named object only.
+ * It holds a std::expected, checks each read of its state and gives the members of a named object only.
  */
 #pragma once
 
@@ -35,7 +35,7 @@ class reflection;
 }
 
 /**
- * @brief The value of a read, or its error: a `std::expected<T, E>` with checked reads.
+ * @brief The value of a read, or its error, as `std::expected<T, E>` holds them.
  *
  * Only the library makes one; a program copies, moves, compares and reads it. It has the readers of
  * `std::expected`. It is built in the place where the caller holds it, so a read moves no value.
@@ -59,11 +59,13 @@ class reflection;
  * @ingroup errors
  */
 template <class T, class E = error>
-class [[nodiscard]] expected : std::expected<T, E>
+class [[nodiscard]] expected
 {
+    std::expected<T, E> held;
+
     template <class... A>
         requires std::is_constructible_v<std::expected<T, E>, A...>
-    constexpr expected(A &&...a) : std::expected<T, E>(std::forward<A>(a)...)
+    constexpr expected(A &&...a) : held(std::forward<A>(a)...)
     {
     }
 
@@ -97,11 +99,39 @@ class [[nodiscard]] expected : std::expected<T, E>
     friend class detail::reflection;
 
 public:
-    using typename std::expected<T, E>::value_type;
-    using typename std::expected<T, E>::error_type;
-    using std::expected<T, E>::has_value;
-    using std::expected<T, E>::operator bool;
-    using std::expected<T, E>::value_or;
+    using value_type = T;
+    using error_type = E;
+
+    constexpr bool has_value() const noexcept
+    {
+        return held.has_value();
+    }
+
+    /**
+     * @brief Gives cbor::expected::has_value().
+     */
+    constexpr explicit operator bool() const noexcept
+    {
+        return held.has_value();
+    }
+
+    /**
+     * @brief Gives a copy of the value, or `u` when the object holds an error.
+     */
+    template <class U>
+    constexpr T value_or(U &&u) const &
+    {
+        return held.value_or(std::forward<U>(u));
+    }
+
+    /**
+     * @brief Moves the value out, or gives `u` when the object holds an error.
+     */
+    template <class U>
+    constexpr T value_or(U &&u) &&
+    {
+        return std::move(held).value_or(std::forward<U>(u));
+    }
 
     constexpr expected(expected const &) = default;
     constexpr expected(expected &&) = default;
@@ -115,28 +145,28 @@ public:
      */
     constexpr T const &operator*() const & CBOR_LIFETIMEBOUND
     {
-        detail::validity::throw_logic_error_if(!this->has_value(), "cbor::expected: operator* of an error");
-        return std::expected<T, E>::operator*();
+        detail::validity::throw_logic_error_if(!held.has_value(), "cbor::expected: operator* of an error");
+        return *held;
     }
 
     constexpr T &operator*() & CBOR_LIFETIMEBOUND
     {
-        detail::validity::throw_logic_error_if(!this->has_value(), "cbor::expected: operator* of an error");
-        return std::expected<T, E>::operator*();
+        detail::validity::throw_logic_error_if(!held.has_value(), "cbor::expected: operator* of an error");
+        return *held;
     }
 
     constexpr T operator*() const &&
         requires detail::value_outlives_result<T>
     {
-        detail::validity::throw_logic_error_if(!this->has_value(), "cbor::expected: operator* of an error");
-        return std::expected<T, E>::operator*();
+        detail::validity::throw_logic_error_if(!held.has_value(), "cbor::expected: operator* of an error");
+        return *held;
     }
 
     constexpr T operator*() &&
         requires detail::value_outlives_result<T>
     {
-        detail::validity::throw_logic_error_if(!this->has_value(), "cbor::expected: operator* of an error");
-        return std::move(std::expected<T, E>::operator*());
+        detail::validity::throw_logic_error_if(!held.has_value(), "cbor::expected: operator* of an error");
+        return *std::move(held);
     }
 
     /**
@@ -161,14 +191,14 @@ public:
      */
     constexpr T const *operator->() const & CBOR_LIFETIMEBOUND
     {
-        detail::validity::throw_logic_error_if(!this->has_value(), "cbor::expected: operator-> of an error");
-        return std::expected<T, E>::operator->();
+        detail::validity::throw_logic_error_if(!held.has_value(), "cbor::expected: operator-> of an error");
+        return held.operator->();
     }
 
     constexpr T *operator->() & CBOR_LIFETIMEBOUND
     {
-        detail::validity::throw_logic_error_if(!this->has_value(), "cbor::expected: operator-> of an error");
-        return std::expected<T, E>::operator->();
+        detail::validity::throw_logic_error_if(!held.has_value(), "cbor::expected: operator-> of an error");
+        return held.operator->();
     }
 
     /**
@@ -187,28 +217,28 @@ public:
      */
     constexpr T const &value() const & CBOR_LIFETIMEBOUND
     {
-        detail::validity::throw_logic_error_if(!this->has_value(), "cbor::expected: value() of an error");
-        return std::expected<T, E>::operator*();
+        detail::validity::throw_logic_error_if(!held.has_value(), "cbor::expected: value() of an error");
+        return *held;
     }
 
     constexpr T &value() & CBOR_LIFETIMEBOUND
     {
-        detail::validity::throw_logic_error_if(!this->has_value(), "cbor::expected: value() of an error");
-        return std::expected<T, E>::operator*();
+        detail::validity::throw_logic_error_if(!held.has_value(), "cbor::expected: value() of an error");
+        return *held;
     }
 
     constexpr T value() const &&
         requires detail::value_outlives_result<T>
     {
-        detail::validity::throw_logic_error_if(!this->has_value(), "cbor::expected: value() of an error");
-        return std::expected<T, E>::operator*();
+        detail::validity::throw_logic_error_if(!held.has_value(), "cbor::expected: value() of an error");
+        return *held;
     }
 
     constexpr T value() &&
         requires detail::value_outlives_result<T>
     {
-        detail::validity::throw_logic_error_if(!this->has_value(), "cbor::expected: value() of an error");
-        return std::move(std::expected<T, E>::operator*());
+        detail::validity::throw_logic_error_if(!held.has_value(), "cbor::expected: value() of an error");
+        return *std::move(held);
     }
 
     /**
@@ -233,8 +263,8 @@ public:
      */
     constexpr E const &error() const & CBOR_LIFETIMEBOUND
     {
-        detail::validity::throw_logic_error_if(this->has_value(), "cbor::expected: error() of a value");
-        return std::expected<T, E>::error();
+        detail::validity::throw_logic_error_if(held.has_value(), "cbor::expected: error() of a value");
+        return held.error();
     }
 
     /**
@@ -253,9 +283,9 @@ public:
                  std::is_same_v<typename std::remove_cvref_t<std::invoke_result_t<F, T const &>>::error_type, E>
     constexpr auto and_then(F &&f) const & -> std::remove_cvref_t<std::invoke_result_t<F, T const &>>
     {
-        if (this->has_value())
-            return std::invoke(std::forward<F>(f), std::expected<T, E>::operator*());
-        return std::remove_cvref_t<std::invoke_result_t<F, T const &>>(std::unexpect, std::expected<T, E>::error());
+        if (held.has_value())
+            return std::invoke(std::forward<F>(f), *held);
+        return std::remove_cvref_t<std::invoke_result_t<F, T const &>>(std::unexpect, held.error());
     }
 
     /**
@@ -276,9 +306,9 @@ public:
     constexpr auto transform(F &&f) const & -> expected<std::remove_cv_t<std::invoke_result_t<F, T const &>>, E>
     {
         using U = std::remove_cv_t<std::invoke_result_t<F, T const &>>;
-        if (!this->has_value())
-            return expected<U, E>(std::unexpect, std::expected<T, E>::error());
-        return expected<U, E>(std::in_place, std::invoke(std::forward<F>(f), std::expected<T, E>::operator*()));
+        if (!held.has_value())
+            return expected<U, E>(std::unexpect, held.error());
+        return expected<U, E>(std::in_place, std::invoke(std::forward<F>(f), *held));
     }
 
     /**
@@ -302,9 +332,9 @@ public:
                  std::is_same_v<typename std::remove_cvref_t<std::invoke_result_t<F, E const &>>::value_type, T>
     constexpr auto or_else(F &&f) const & -> std::remove_cvref_t<std::invoke_result_t<F, E const &>>
     {
-        if (this->has_value())
-            return expected(std::in_place, std::expected<T, E>::operator*());
-        return std::invoke(std::forward<F>(f), std::expected<T, E>::error());
+        if (held.has_value())
+            return expected(std::in_place, *held);
+        return std::invoke(std::forward<F>(f), held.error());
     }
 
     /**
@@ -325,9 +355,9 @@ public:
     constexpr auto transform_error(F &&f) const & -> expected<T, std::remove_cv_t<std::invoke_result_t<F, E const &>>>
     {
         using G = std::remove_cv_t<std::invoke_result_t<F, E const &>>;
-        if (this->has_value())
-            return expected<T, G>(std::in_place, std::expected<T, E>::operator*());
-        return expected<T, G>(std::unexpect, std::invoke(std::forward<F>(f), std::expected<T, E>::error()));
+        if (held.has_value())
+            return expected<T, G>(std::in_place, *held);
+        return expected<T, G>(std::unexpect, std::invoke(std::forward<F>(f), held.error()));
     }
 
     /**
@@ -347,7 +377,7 @@ public:
     template <class U, class G>
     friend constexpr bool operator==(expected const &a, expected<U, G> const &b)
     {
-        return static_cast<std::expected<T, E> const &>(a) == static_cast<std::expected<U, G> const &>(b);
+        return a.held == b.held;
     }
 
     /**
@@ -357,7 +387,7 @@ public:
         requires(!is_expected<U>)
     friend constexpr bool operator==(expected const &a, U const &v)
     {
-        return static_cast<std::expected<T, E> const &>(a) == v;
+        return a.held == v;
     }
 
     /**
@@ -366,7 +396,7 @@ public:
     template <class G>
     friend constexpr bool operator==(expected const &a, std::unexpected<G> const &e)
     {
-        return static_cast<std::expected<T, E> const &>(a) == e;
+        return a.held == e;
     }
 };
 
