@@ -1,13 +1,26 @@
 #!/bin/bash
-# One experiment of the floor bench: one kind of work (heads or skip) with one compiler.
+# One experiment of the floor bench: one kind of work (heads or skip) with one compiler and one set of arms.
+# The set "final" compares cbor::item_size of this tree (core) with cbor::item_size of commit 200bd3b0 (before),
+# built fresh from that commit in this run, with the readers of floor.cpp and with TinyCBOR. The set "widths"
+# compares the forms that choose the size of an argument. The set "forms" compares the other open forms of the
+# read core. Each set holds the A/A pair core and core_again and the two readers with no check.
 # Holds /tmp/claude-0/bench.lock from the first build to the last run. Reads the gate from vmstat 1 and
 # ps --sort=-pcpu, never from the load average. Builds each arm of floor.cpp as its own binary in the container
 # localhost/compiler, runs the check of each arm, runs each arm twice in each round as the user nobody on all cpus but one, and
-# writes one file bench/results/floor-<kind>-<compiler>-<UTC time>.json. The experiment ends within EXPERIMENT_SECONDS.
-# usage: run.sh <heads|skip> <g++-16|clang++-23>
+# writes one file bench/results/floor-<kind>-<compiler>-<set>-<UTC time>.json. The experiment ends within
+# EXPERIMENT_SECONDS.
+# usage: run.sh <heads|skip> <g++-16|clang++-23> <final|widths|forms>
 set -eu -o pipefail
-operation=${1:?usage: run.sh <heads|skip> <g++-16|clang++-23>}
-compiler=${2:?usage: run.sh <heads|skip> <g++-16|clang++-23>}
+operation=${1:?usage: run.sh <heads|skip> <g++-16|clang++-23> <final|widths|forms>}
+compiler=${2:?usage: run.sh <heads|skip> <g++-16|clang++-23> <final|widths|forms>}
+arm_set=${3:?usage: run.sh <heads|skip> <g++-16|clang++-23> <final|widths|forms>}
+case $arm_set in
+final) arms="before core core_again hand hand_wide hand_checked tinycbor" ;;
+widths) arms="core core_again hand hand_wide form_value form_shift form_table form_initial" ;;
+forms) arms="core core_again hand hand_wide form_value form_out form_padded form_budget form_noinline form_noinline_out" ;;
+*) echo "the set of arms is final, widths or forms" >&2; exit 2 ;;
+esac
+BEFORE_COMMIT=200bd3b0
 case $operation in heads | skip) ;; *) echo "the kind of work is heads or skip" >&2; exit 2 ;; esac
 case $compiler in g++-16 | clang++-23) ;; *) echo "the compiler is g++-16 or clang++-23" >&2; exit 2 ;; esac
 
@@ -17,7 +30,7 @@ GATE_SECONDS=5
 GATE_MOST_BUSY_PERCENT=10
 GATE_TOP_PROCESSES=7
 STEAL_LIMIT_PERCENT=3
-ROUNDS=9
+ROUNDS=${FLOOR_ROUNDS:-9}
 LEAST_ROUNDS=7
 MOST_ATTEMPTS=12
 SAMPLES=30
@@ -32,10 +45,11 @@ repo=$(cd "$here/../.." && pwd)
 exec 9< /tmp/claude-0/bench.lock
 flock 9
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
-name=floor-$operation-$compiler
+name=floor-$operation-$compiler-$arm_set
 run=/tmp/claude-0/floor-bench/$name-$stamp
-mkdir -p "$run"
+mkdir -p "$run/before"
 chmod 777 "$run"
+git -C "$repo" archive "$BEFORE_COMMIT" include | tar -x -C "$run/before"
 
 gate() {
 	local file=$1 busy
@@ -62,6 +76,7 @@ in_container() {
 	timeout -k 5 "$limit" podman run --rm --network none --user 65534:65534 --cap-add SYS_NICE \
 		--cpus=$(($(nproc) - 1)) -v "$run":/run-dir -v "$repo/include":/include:ro -v "$here":/floor:ro \
 		-v "$repo/bench/docs":/docs:ro -v "$repo/cmake":/cmake:ro \
+		-e ARMS="$arms" -e FLOOR_HUGE_PAGES="${FLOOR_HUGE_PAGES:-0}" \
 		-e OPERATION="$operation" -e COMPILER="$compiler" -e ROUNDS="$ROUNDS" -e LEAST_ROUNDS="$LEAST_ROUNDS" \
 		-e MOST_ATTEMPTS="$MOST_ATTEMPTS" -e STEAL_LIMIT_PERCENT="$STEAL_LIMIT_PERCENT" -e RUN_SECONDS="$3" \
 		-e FLOOR_SAMPLES="$SAMPLES" -e FLOOR_LEVEL_THREE_BYTES="$level_three_bytes" -e GLIBC_TUNABLES="$tunables" \
@@ -85,6 +100,10 @@ runs_ended=$SECONDS
 	echo "name=$name"
 	echo "time=$stamp"
 	echo "operation=$operation"
+	echo "arms=$arms"
+	echo "before_commit=$(git -C "$repo" rev-parse "$BEFORE_COMMIT")"
+	echo "huge_pages_asked=${FLOOR_HUGE_PAGES:-0}"
+	echo "transparent_hugepage=$(cat /sys/kernel/mm/transparent_hugepage/enabled)"
 	echo "compiler_command=$compiler"
 	echo "commit=$commit"
 	echo "image=$image $(podman image inspect --format '{{.Id}}' "$image")"

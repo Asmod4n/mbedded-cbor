@@ -9,25 +9,27 @@
 set -u
 . /cmake/warnings.sh
 out=/run-dir
-arms="library library_again hand hand_wide hand_checked tinycbor"
+arms=$ARMS
 builds_at_a_time=4
 flags="-std=c++26 -O2 -march=x86-64-v4 -DNDEBUG -falign-functions=64 -falign-loops=64 -fPIE -pie"
 export FLOOR_DOCS=/docs
 
 define_of() {
 	case $1 in
-	library | library_again) echo ARM_LIBRARY ;;
-	hand) echo ARM_HAND ;;
-	hand_wide) echo ARM_HAND_WIDE ;;
-	hand_checked) echo ARM_HAND_CHECKED ;;
-	tinycbor) echo ARM_TINYCBOR ;;
+	before | core | core_again) echo -DARM_LIBRARY ;;
+	form_*) echo "-DARM_FORM -DFORM=$1" ;;
+	hand) echo -DARM_HAND ;;
+	hand_wide) echo -DARM_HAND_WIDE ;;
+	hand_checked) echo -DARM_HAND_CHECKED ;;
+	tinycbor) echo -DARM_TINYCBOR ;;
 	esac
 }
 
 build_arm() {
-	local arm=$1 library=""
+	local arm=$1 library="" include=/include
 	[ "$arm" = tinycbor ] && library=-ltinycbor
-	"$COMPILER" $flags $(warnings_for "$COMPILER") -D"$(define_of "$arm")" -DARM_NAME="\"$arm\"" -I/include \
+	[ "$arm" = before ] && include=/run-dir/before/include
+	"$COMPILER" $flags $(warnings_for "$COMPILER") $(define_of "$arm") -DARM_NAME="\"$arm\"" -I"$include" \
 		/floor/floor.cpp $library -lbenchmark -lpthread -o "$out/bin/$arm" 2> "$out/log/build.$arm"
 }
 
@@ -54,7 +56,7 @@ build() {
 	for arm in $arms; do
 		FLOOR_MODE=check "$out/bin/$arm" > "$out/check.$arm" || { echo "the check of $arm failed" >&2; cat "$out/check.$arm" >&2; exit 1; }
 		objdump -d -C --no-show-raw-insn "$out/bin/$arm" |
-			awk '/^[0-9a-f]+ <.*(read_every_head|skip_every_item|skip_item|cbor_value_advance)/,/^$/' > "$out/asm/$arm.txt"
+			awk '/^[0-9a-f]+ <.*(read_every_head|skip_every_item|skip_item|cbor_value_advance|not_inlined|read_head_near_end)/,/^$/' > "$out/asm/$arm.txt"
 		{
 			echo "binary $arm"
 			readelf -h "$out/bin/$arm" | grep 'Type:' | tr -s ' '

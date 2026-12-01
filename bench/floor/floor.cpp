@@ -6,6 +6,11 @@
 // (FLOOR_LEVEL_THREE_BYTES), the samples of a row (FLOOR_SAMPLES) and the mode (FLOOR_MODE). The mode "check"
 // prints the count and the CRC32C of the heads that the arm read, and the result of a cut message. The mode
 // "count:<input>" runs one call of each kind of work on that message, for a count of instructions.
+// An arm of ARM_FORM is the loop of cbor::item_size, written here over the read core of the library, with one
+// open form of the core that FORM names: how a head comes back, how the size of an argument is chosen, how a
+// short input is read, where the kind of an error lies, and whether the reads are inlined.
+// FLOOR_HUGE_PAGES=1 asks the kernel for huge pages under the cold buffer. FLOOR_SAMPLE_BYTES sets the bytes
+// that one sample reads.
 // https://www.rfc-editor.org/rfc/rfc8949#section-3
 #if !defined(COUNT_ONLY)
 #include <benchmark/benchmark.h>
@@ -13,16 +18,20 @@
 
 #if defined(ARM_LIBRARY)
 #include <cbor/item_size.hpp>
+#elif defined(ARM_FORM)
+#include <cbor/core.hpp>
 #elif defined(ARM_TINYCBOR)
 #include <tinycbor/cbor.h>
 #elif !defined(ARM_HAND) && !defined(ARM_HAND_CHECKED) && !defined(ARM_HAND_WIDE)
-#error "one of ARM_LIBRARY, ARM_HAND, ARM_HAND_CHECKED, ARM_HAND_WIDE, ARM_TINYCBOR names the arm"
+#error "one of ARM_LIBRARY, ARM_FORM, ARM_HAND, ARM_HAND_CHECKED, ARM_HAND_WIDE, ARM_TINYCBOR names the arm"
 #endif
 
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <charconv>
+#include <cerrno>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -37,7 +46,11 @@
 #include <system_error>
 #include <vector>
 
+#include <memory>
+#include <utility>
+
 #include <nmmintrin.h>
+#include <sys/mman.h>
 #include <sys/resource.h>
 
 namespace
@@ -363,6 +376,203 @@ item_read<no_heads> read_item<no_heads>(std::string_view const encoded)
 constexpr bool checked = true;
 constexpr bool gives_heads = true;
 
+#elif defined(ARM_FORM)
+
+using cbor::detail::budget;
+using cbor::detail::cursor;
+using cbor::detail::head;
+using cbor::detail::pending;
+using cbor::detail::taken;
+
+[[gnu::noinline]] taken<head> read_head_not_inlined(cursor c) noexcept
+{
+    return cbor::detail::read_head(std::move(c));
+}
+
+[[gnu::noinline]] taken<cbor::detail::bytes> take_not_inlined(cursor c, std::uint64_t const size) noexcept
+{
+    return std::move(c).take(size);
+}
+
+[[gnu::noinline]] cursor read_head_not_inlined_into(cursor c, head &out) noexcept
+{
+    return cbor::detail::read_head_into(std::move(c), out);
+}
+
+[[gnu::noinline]] cursor skip_not_inlined(cursor c, std::uint64_t const size) noexcept
+{
+    return std::move(c).skip(size);
+}
+
+struct form_value {
+    [[gnu::always_inline]] static cursor next(cursor c, head &out, budget &) noexcept
+    {
+        auto [rest, h] = cbor::detail::read_head(std::move(c));
+        out = h;
+        return std::move(rest);
+    }
+
+    [[gnu::always_inline]] static cursor skip(cursor c, std::uint64_t const size, budget &) noexcept
+    {
+        return std::move(c).skip(size);
+    }
+
+    [[gnu::always_inline]] static cursor fail(budget &) noexcept
+    {
+        return cursor::fail(cbor::error::too_little_data);
+    }
+};
+
+struct form_out : form_value {
+    [[gnu::always_inline]] static cursor next(cursor c, head &out, budget &) noexcept
+    {
+        return cbor::detail::read_head_into(std::move(c), out);
+    }
+};
+
+struct form_shift : form_value {
+    [[gnu::always_inline]] static cursor next(cursor c, head &out, budget &) noexcept
+    {
+        auto [rest, h] = cbor::detail::read_head_by_shift(std::move(c));
+        out = h;
+        return std::move(rest);
+    }
+};
+
+struct form_table : form_value {
+    [[gnu::always_inline]] static cursor next(cursor c, head &out, budget &) noexcept
+    {
+        auto [rest, h] = cbor::detail::read_head_by_table(std::move(c));
+        out = h;
+        return std::move(rest);
+    }
+};
+
+struct form_initial : form_value {
+    [[gnu::always_inline]] static cursor next(cursor c, head &out, budget &) noexcept
+    {
+        auto [rest, h] = cbor::detail::read_head_by_initial_byte(std::move(c));
+        out = h;
+        return std::move(rest);
+    }
+};
+
+struct form_in_a_padded_copy : form_value {
+    [[gnu::always_inline]] static cursor next(cursor c, head &out, budget &) noexcept
+    {
+        auto [rest, h] = cbor::detail::read_head_in_a_padded_copy(std::move(c));
+        out = h;
+        return std::move(rest);
+    }
+};
+
+struct form_padded : form_value {
+};
+
+struct form_budget : form_value {
+    [[gnu::always_inline]] static cursor next(cursor c, head &out, budget &work) noexcept
+    {
+        auto [rest, h] = cbor::detail::read_head_with_the_kind_in_the_budget(std::move(c), work);
+        out = h;
+        return std::move(rest);
+    }
+
+    [[gnu::always_inline]] static cursor skip(cursor c, std::uint64_t const size, budget &work) noexcept
+    {
+        cursor rest = std::move(c).skip(size);
+        if (!rest) [[unlikely]]
+            return cbor::detail::keep_the_kind_in_the_budget(std::move(rest), work);
+        return rest;
+    }
+
+    [[gnu::always_inline]] static cursor fail(budget &work) noexcept
+    {
+        return work.fail(cbor::error::too_little_data);
+    }
+};
+
+struct form_noinline : form_value {
+    [[gnu::always_inline]] static cursor next(cursor c, head &out, budget &) noexcept
+    {
+        auto [rest, h] = read_head_not_inlined(std::move(c));
+        out = h;
+        return std::move(rest);
+    }
+
+    [[gnu::always_inline]] static cursor skip(cursor c, std::uint64_t const size, budget &) noexcept
+    {
+        return std::move(take_not_inlined(std::move(c), size).rest);
+    }
+};
+
+struct form_noinline_out : form_value {
+    [[gnu::always_inline]] static cursor next(cursor c, head &out, budget &) noexcept
+    {
+        return read_head_not_inlined_into(std::move(c), out);
+    }
+
+    [[gnu::always_inline]] static cursor skip(cursor c, std::uint64_t const size, budget &) noexcept
+    {
+        return skip_not_inlined(std::move(c), size);
+    }
+};
+
+template <class Heads, class Form>
+[[gnu::always_inline]] inline item_read<Heads> read_item_in(cursor c, budget &work, std::size_t const size) noexcept
+{
+    Heads heads{};
+    pending open;
+    for (;;) {
+        head h{};
+        cursor rest = Form::next(std::move(c), h, work);
+        if (!rest) [[unlikely]]
+            return {};
+        unsigned const major = h.major();
+        heads.add(major, h.argument);
+        if (major == head::major_byte_string || major == head::major_text_string) {
+            c = Form::skip(std::move(rest), h.argument, work);
+            if (!c) [[unlikely]]
+                return {};
+        } else if (major == head::major_array || major == head::major_map) {
+            bool const fits = major == head::major_map ? open.add_pairs(h.argument, rest) : open.add(h.argument, rest);
+            if (!fits) [[unlikely]] {
+                c = Form::fail(work);
+                return {};
+            }
+            c = std::move(rest);
+        } else if (major == head::major_tag) {
+            if (!open.add(1, rest)) [[unlikely]] {
+                c = Form::fail(work);
+                return {};
+            }
+            c = std::move(rest);
+        } else {
+            c = std::move(rest);
+        }
+        if (open.none())
+            return {heads, size - c.left()};
+        open.one_done();
+    }
+}
+
+template <class Heads>
+[[gnu::always_inline]] inline item_read<Heads> read_item(std::string_view const encoded)
+{
+    std::span<std::byte const> const input = std::as_bytes(std::span(encoded));
+    if constexpr (std::same_as<FORM, form_padded>) {
+        if (encoded.size() <= cbor::detail::longest_input_of_a_padded_copy)
+            return cbor::detail::read_a_padded_copy(input, [size = encoded.size()](cursor c, budget &work) noexcept {
+                return read_item_in<Heads, form_in_a_padded_copy>(std::move(c), work, size);
+            });
+    }
+    return cbor::detail::read_with_new_budget(input, [size = encoded.size()](cursor c, budget &work) noexcept {
+        return read_item_in<Heads, FORM>(std::move(c), work, size);
+    });
+}
+
+constexpr bool checked = true;
+constexpr bool gives_heads = true;
+
 #else
 
 template <class Heads>
@@ -471,7 +681,33 @@ int count_one_call(std::vector<input> const &inputs, std::string_view const name
 #if !defined(COUNT_ONLY)
 
 constexpr int warm_up_calls = 5;
-constexpr std::size_t sample_bytes = std::size_t{1} << 20;
+constexpr std::size_t default_sample_bytes = std::size_t{1} << 20;
+constexpr std::size_t huge_page_bytes = std::size_t{1} << 21;
+constexpr std::size_t bytes_per_kibibyte = 1024;
+std::size_t sample_bytes = default_sample_bytes;
+
+void ask_for_huge_pages(std::string &buffer)
+{
+    void *first = buffer.data();
+    std::size_t space = buffer.capacity();
+    if (std::align(huge_page_bytes, huge_page_bytes, first, space) == nullptr)
+        return;
+    if (madvise(first, space - space % huge_page_bytes, MADV_HUGEPAGE) != 0)
+        std::println(std::cerr, "floor: the kernel gave no huge pages: {}", std::generic_category().message(errno));
+}
+
+double huge_kibibytes_of_the_process()
+{
+    std::ifstream status("/proc/self/smaps_rollup");
+    for (std::string line; std::getline(status, line);)
+        if (line.starts_with("AnonHugePages:")) {
+            std::string_view const number = std::string_view(line).substr(line.find_first_of("0123456789"));
+            double kibibytes = 0;
+            std::from_chars(number.begin(), number.end(), kibibytes);
+            return kibibytes;
+        }
+    return 0;
+}
 constexpr std::size_t buffer_per_level_three = 2;
 constexpr std::size_t level_three_per_bytes_read = 2;
 
@@ -482,9 +718,11 @@ struct cold_copies {
 
     void fill(input const &in, std::size_t const bytes)
     {
-        buffer.clear();
-        while (buffer.size() + in.message.size() <= bytes)
-            buffer.append(in.message);
+        buffer.assign(in.message);
+        while (buffer.size() + buffer.size() <= bytes)
+            buffer.append(std::string_view(buffer));
+        std::size_t const copies_left = (bytes - buffer.size()) / in.message.size();
+        buffer.append(std::string_view(buffer).substr(0, copies_left * in.message.size()));
         buffer.append(widest_argument_size, '\0');
         holds = in.name;
         taken = 0;
@@ -532,6 +770,7 @@ void time_one_sample(benchmark::State &state, std::span<char const> const copies
     state.counters["message_bytes"] = static_cast<double>(message_size);
     state.counters["minor_faults"] = static_cast<double>(after.minor - before.minor);
     state.counters["major_faults"] = static_cast<double>(after.major - before.major);
+    state.counters["huge_mebibytes"] = huge_kibibytes_of_the_process() / bytes_per_kibibyte;
 }
 
 std::size_t messages_per_sample(input const &in)
@@ -633,8 +872,12 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char **argv)
     int const samples = environment_number<int>("FLOOR_SAMPLES");
     std::size_t const buffer_bytes = buffer_per_level_three * level_three_bytes;
     std::size_t const bytes_read_limit = level_three_bytes / level_three_per_bytes_read;
+    if (!environment_value("FLOOR_SAMPLE_BYTES").empty())
+        sample_bytes = environment_number<std::size_t>("FLOOR_SAMPLE_BYTES");
     cold_copies cold{};
     cold.buffer.reserve(buffer_bytes + widest_argument_size);
+    if (environment_value("FLOOR_HUGE_PAGES") == "1")
+        ask_for_huge_pages(cold.buffer);
     std::vector<hot_copy> hot;
     for (auto const &in : inputs) {
         std::size_t const bytes_read =
