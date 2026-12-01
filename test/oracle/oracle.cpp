@@ -6,7 +6,8 @@
 // are equal. A difference that is meant stands in
 // is_a_known_difference with its reason. The program prints each other difference and fails.
 // Reads every whole file with every kind of read of read.hpp too: the decode of cbor::structs and of cbor::schema
-// into a C++ value. Both libraries give the same error, or values that the encoder writes as the same bytes. A file
+// into a C++ value. Both libraries give the same error, or values that the encoder writes as the same bytes. A kind
+// that reads through adopt, view and at_path of cbor::schema gives the text of each value and each error. A file
 // of the corpus is seldom a message of a kind, so the program also reads the message that the encoder wrote for
 // each kind, whole, cut at each length, and with each byte changed in several ways.
 #include "read.hpp"
@@ -124,7 +125,8 @@ void compare_the_message_of_each_kind(counts &seen)
         std::string_view const name = kinds_of_read.at(kind).name;
         compare_values_of_kind(kind, name, message, seen);
         // A message that its own kind does not read would leave the cuts and the changes with nothing to compare.
-        if (kinds_of_read.at(kind).read(message).written != message) {
+        if (kinds_of_read.at(kind).gives_a_text ? kinds_of_read.at(kind).read(message).written.starts_with('!')
+                                                : kinds_of_read.at(kind).read(message).written != message) {
             ++seen.value_differences;
             std::println("DIFFERENCE the message of {} does not read to the value that wrote it", name);
         }

@@ -1,7 +1,8 @@
 #!/bin/bash
 # Builds and runs the oracle of test/oracle in the container localhost/compiler: the library of this tree
 # against the library of commit 200bd3b0 over fuzz/corpus and over the test vectors. The new side builds with
-# ASan and UBSan, and the old side builds with no sanitizer, as the old code is not what the run checks.
+# ASan and UBSan, and the old side builds with no sanitizer, as the old code is not what the run checks. No side
+# builds with debug information: with it the build and the run do not end in five minutes.
 # Keeps its log and its inputs in the directory that it gets. A worktree has no checkout of the submodule
 # test-vectors, so the second argument names the directory of the test vectors.
 # usage: run.sh <output directory> [directory of the test vectors]
@@ -24,7 +25,7 @@ set -eu
 cd /src
 . cmake/warnings.sh
 export WARNINGS_DIR=/src/cmake
-flags="-std=c++26 -freflection -O1 -g"
+flags="-std=c++26 -freflection -O1"
 g++-16 $flags -Dcbor=cbor_200bd3b0 -I /out/old/include -I test/oracle -c test/oracle/old.cpp -o /out/old.o &
 g++-16 $flags $(warnings_for g++-16) -fsanitize=address,undefined -fno-sanitize-recover=all -I include -I test/oracle \
 	-c test/oracle/oracle.cpp -o /out/oracle.o &

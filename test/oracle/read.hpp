@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <format>
 #include <map>
 #include <memory>
 #include <optional>
@@ -24,6 +25,7 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -347,6 +349,321 @@ oracle::value_reading read_schema_unverified(std::string_view const encoded)
     }
 }
 
+// Writes what one read of an accessor gave: a number, a bool or an enum as the bytes of its object, a text as
+// its characters, an absent optional as "none", an accessor as "accessor", and an error as its number after '!'.
+template <class V>
+void write_value(std::string &text, V const &value)
+{
+    if constexpr (std::is_convertible_v<V const &, std::string_view>) {
+        text += std::string_view(value);
+    } else if constexpr (std::is_arithmetic_v<V> || std::is_enum_v<V>) {
+        for (std::byte const part : std::as_bytes(std::span(&value, 1)))
+            text += std::format("{:02x}", std::to_integer<unsigned>(part));
+    } else if constexpr (requires { value.has_value(); }) {
+        if (value)
+            write_value(text, *value);
+        else
+            text += "none";
+    } else {
+        text += "accessor";
+    }
+}
+
+template <class Read>
+void note(std::string &text, Read const &read)
+{
+    if (read)
+        write_value(text, *read);
+    else
+        text += std::format("!{}", static_cast<int>(read.error()));
+    text += ';';
+}
+
+// An index inside a list, the index after its last element, and an index far outside.
+constexpr std::array<std::size_t, 3> indexes_of_a_read{0, 1, 1000};
+
+template <class Root>
+void read_a_vehicle(std::string &text, Root const &root)
+{
+    note(text, root.template at_path<"@.make">());
+    note(text, root.template at_path<"@.balance">());
+    note(text, root.template at_path<"@.spare[0].diameter">());
+    note(text, root.template at_path<"@.spare[1].snowTires">());
+    note(text, root.template at_path<"@.motor.horsepower">());
+    note(text, root.template at_path<"@.motor.torque">());
+    note(text, root.template at_path<"@.motor.usesGas">());
+    note(text, root.template at_path<"@.code">());
+    note(text, root.template at_path<"@.mac">());
+    note(text, root.template at_path<"@.mac[2]">());
+    note(text, root.template at_path<"@.tone">());
+    note(text, root.template at_path<"@.owner">());
+    note(text, root.template at_path<"@.big">());
+    note(text, root.template at_path<"@.d">());
+    note(text, root.template at_path<"@.flag">());
+    for (std::size_t const index : indexes_of_a_read) {
+        note(text, root.template at_path<"@.spare[].airPressure">(index));
+        note(text, root.template at_path<"@.mac[]">(index));
+        note(text, root.template at_path<"@.wheels[].diameter">(index));
+        note(text, root.template at_path<"@.wheels[].airPressure">(index));
+        note(text, root.template at_path<"@.names[]">(index));
+    }
+    auto const motor = root.template at_path<"@.motor">();
+    note(text, motor);
+    if (motor)
+        note(text, motor->template at_path<"@.torque">());
+    auto const names = root.template at_path<"@.names">();
+    note(text, names);
+    if (names) {
+        text += std::format("{};", names->size());
+        note(text, names->template at_path<"@[0]">());
+    }
+    auto const wheels = root.template at_path<"@.wheels">();
+    note(text, wheels);
+    if (!wheels)
+        return;
+    text += std::format("{};", wheels->size());
+    for (std::size_t const index : indexes_of_a_read) {
+        auto const wheel = wheels->template at_path<"@[]">(index);
+        note(text, wheel);
+        if (wheel)
+            note(text, wheel->template at_path<"@.snowTires">());
+    }
+    for (auto at = wheels->begin(); at != wheels->end(); ++at) {
+        auto const wheel = *at;
+        note(text, wheel.template at_path<"@.diameter">());
+    }
+    wheels->for_each([&text](auto const &wheel) {
+        note(text, wheel.template at_path<"@.airPressure">());
+        note(text, wheel.template at_path<"@.snowTires">());
+    });
+}
+
+template <class Root>
+void read_numbers(std::string &text, Root const &root)
+{
+    note(text, root.template at_path<"$.i8">());
+    note(text, root.template at_path<"$.u8">());
+    note(text, root.template at_path<"$.i16">());
+    note(text, root.template at_path<"$.u16">());
+    note(text, root.template at_path<"$.i32">());
+    note(text, root.template at_path<"$.u32">());
+    note(text, root.template at_path<"$.i64">());
+    note(text, root.template at_path<"$.u64">());
+    note(text, root.template at_path<"$.i128">());
+    note(text, root.template at_path<"$.u128">());
+    note(text, root.template at_path<"$.f16">());
+    note(text, root.template at_path<"$.f32">());
+    note(text, root.template at_path<"$.f64">());
+    note(text, root.template at_path<"$.fixed[1]">());
+    note(text, root.template at_path<"$.maybe">());
+    note(text, root.template at_path<"$.nested[0][1]">());
+    for (std::size_t const index : indexes_of_a_read) {
+        note(text, root.template at_path<"$.fixed[]">(index));
+        note(text, root.template at_path<"$.list[]">(index));
+        note(text, root.template at_path<"$.nested[][]">(index, index));
+        auto const inner = root.template at_path<"$.nested[]">(index);
+        note(text, inner);
+        if (inner) {
+            text += std::format("{};", inner->size());
+            note(text, inner->template at_path<"@[0]">());
+        }
+    }
+    auto const nested = root.template at_path<"$.nested">();
+    note(text, nested);
+    if (nested)
+        text += std::format("{};", nested->size());
+    auto const list = root.template at_path<"$.list">();
+    note(text, list);
+    if (list) {
+        text += std::format("{};", list->size());
+        for (std::size_t const index : indexes_of_a_read)
+            note(text, list->template at_path<"@[]">(index));
+    }
+    auto const view = root.template view<"$.list">();
+    note(text, view);
+    if (!view)
+        return;
+    text += std::format("{};{};", view->size(), view->empty());
+    for (std::size_t const index : indexes_of_a_read) {
+        note(text, view->at(index));
+        auto const first = view->first(index);
+        note(text, first);
+        if (first)
+            text += std::format("{};", first->size());
+        auto const last = view->last(index);
+        note(text, last);
+        if (last && !last->empty())
+            text += std::format("{};{};{};", last->front(), last->back(), (*last)[0]);
+    }
+    for (std::uint32_t const number : *view)
+        text += std::format("{};", number);
+    for (auto at = view->rbegin(); at != view->rend(); ++at)
+        text += std::format("{};", *at);
+}
+
+template <class Root>
+void read_a_garage(std::string &text, Root const &root)
+{
+    note(text, root.template at_path<"$.note">());
+    note(text, root.template at_path<"$.blob">());
+    for (std::size_t const index : indexes_of_a_read) {
+        note(text, root.template at_path<"$.blob[]">(index));
+        note(text, root.template at_path<"$.cars[].motor.torque">(index));
+        note(text, root.template at_path<"$.cars[].wheels[].diameter">(index, index));
+        note(text, root.template at_path<"$.cars[].names[]">(index, index));
+    }
+    auto const owners = root.template at_path<"$.owners">();
+    note(text, owners);
+    if (owners)
+        text += std::format("{};", owners->size());
+    auto const stock = root.template at_path<"$.stock">();
+    note(text, stock);
+    if (stock)
+        text += std::format("{};", stock->size());
+    auto const parked = root.template at_path<"$.parked">();
+    note(text, parked);
+    if (parked) {
+        text += std::format("{};", parked->index());
+        auto const sedan = parked->template get<oracle_types::sedan>();
+        note(text, sedan);
+        if (sedan) {
+            note(text, sedan->template at_path<"@.maker">());
+            note(text, sedan->template at_path<"@.doors">());
+        }
+        auto const truck = parked->template get<oracle_types::truck>();
+        note(text, truck);
+        if (truck) {
+            note(text, truck->template at_path<"@.maker">());
+            note(text, truck->template at_path<"@.axles[0].diameter">());
+            note(text, truck->template at_path<"$.note">());
+        }
+    }
+    auto const label = root.template at_path<"$.label">();
+    note(text, label);
+    if (label) {
+        text += std::format("{};", label->index());
+        note(text, label->template get<bool>());
+        note(text, label->template get<std::int32_t>());
+        note(text, label->template get<double>());
+        note(text, label->template get<std::string>());
+    }
+    auto const cars = root.template at_path<"$.cars">();
+    note(text, cars);
+    if (!cars)
+        return;
+    text += std::format("{};", cars->size());
+    for (std::size_t const index : indexes_of_a_read) {
+        auto const car = cars->template at_path<"@[]">(index);
+        note(text, car);
+        if (car)
+            read_a_vehicle(text, *car);
+    }
+    for (auto at = cars->begin(); at != cars->end(); ++at) {
+        auto const car = *at;
+        note(text, car.template at_path<"@.big">());
+    }
+    cars->for_each([&text](auto const &car) {
+        note(text, car.template at_path<"@.make">());
+        note(text, car.template at_path<"@.owner">());
+        note(text, car.template at_path<"$.note">());
+        auto const motor = car.template at_path<"@.motor">();
+        note(text, motor);
+        auto const wheels = car.template at_path<"@.wheels">();
+        note(text, wheels);
+        if (wheels) {
+            text += std::format("{};", wheels->size());
+            wheels->for_each([&text](auto const &wheel) { note(text, wheel.template at_path<"@.diameter">()); });
+        }
+    });
+}
+
+template <class Root>
+void read_through(std::string &text, Root const &root)
+{
+    if (!root) {
+        note(text, root);
+        return;
+    }
+    if constexpr (requires { root->template at_path<"$.make">(); }) {
+        read_a_vehicle(text, *root);
+        auto const motor = root->template at_path<"$.motor">();
+        if (motor)
+            note(text, motor->template at_path<"$.flag">());
+    } else if constexpr (requires { root->template at_path<"$.i8">(); }) {
+        read_numbers(text, *root);
+    } else {
+        read_a_garage(text, *root);
+    }
+}
+
+// Reads a message of T through adopt, through both forms of view and through at_path, with the checks of the
+// verified form or without them. The text holds each value and each error in the order of the reads.
+template <class T, bool Verified>
+oracle::value_reading read_schema_accessors(std::string_view const encoded)
+{
+    using form = cbor::schema<T>;
+    try {
+        auto const owner = std::make_shared<std::string const>(encoded);
+        std::shared_ptr<void const> const bytes = owner;
+        std::string text;
+        if constexpr (Verified) {
+            read_through(text, form::adopt(std::string(encoded)));
+            read_through(text, form::view(owner));
+            read_through(text, form::view(bytes, std::string_view(*owner)));
+        } else {
+            read_through(text, form::unverified_adopt(std::string(encoded)));
+            read_through(text, form::unverified_view(owner));
+            read_through(text, form::unverified_view(bytes, std::string_view(*owner)));
+        }
+        for (std::size_t const index : indexes_of_a_read) {
+            if constexpr (std::same_as<T, oracle_types::vehicle>) {
+                if constexpr (Verified) {
+                    note(text, form::template at_path<"$.balance">(encoded));
+                    note(text, form::template at_path<"$.motor.torque">(encoded));
+                    note(text, form::template at_path<"$.owner">(encoded));
+                    note(text, form::template at_path<"$.mac[]">(encoded, index));
+                    note(text, form::template at_path<"$.wheels[].diameter">(encoded, index));
+                } else {
+                    note(text, form::template unverified_at_path<"$.balance">(encoded));
+                    note(text, form::template unverified_at_path<"$.motor.torque">(encoded));
+                    note(text, form::template unverified_at_path<"$.owner">(encoded));
+                    note(text, form::template unverified_at_path<"$.mac[]">(encoded, index));
+                    note(text, form::template unverified_at_path<"$.wheels[].diameter">(encoded, index));
+                }
+            } else if constexpr (std::same_as<T, oracle_types::numbers>) {
+                if constexpr (Verified) {
+                    note(text, form::template at_path<"$.i128">(encoded));
+                    note(text, form::template at_path<"$.f16">(encoded));
+                    note(text, form::template at_path<"$.maybe">(encoded));
+                    note(text, form::template at_path<"$.fixed[]">(encoded, index));
+                    note(text, form::template at_path<"$.list[]">(encoded, index));
+                    note(text, form::template at_path<"$.nested[][]">(encoded, index, index));
+                } else {
+                    note(text, form::template unverified_at_path<"$.i128">(encoded));
+                    note(text, form::template unverified_at_path<"$.f16">(encoded));
+                    note(text, form::template unverified_at_path<"$.maybe">(encoded));
+                    note(text, form::template unverified_at_path<"$.fixed[]">(encoded, index));
+                    note(text, form::template unverified_at_path<"$.list[]">(encoded, index));
+                    note(text, form::template unverified_at_path<"$.nested[][]">(encoded, index, index));
+                }
+            } else {
+                if constexpr (Verified) {
+                    note(text, form::template at_path<"$.blob[]">(encoded, index));
+                    note(text, form::template at_path<"$.cars[].big">(encoded, index));
+                    note(text, form::template at_path<"$.cars[].wheels[].snowTires">(encoded, index, index));
+                } else {
+                    note(text, form::template unverified_at_path<"$.blob[]">(encoded, index));
+                    note(text, form::template unverified_at_path<"$.cars[].big">(encoded, index));
+                    note(text, form::template unverified_at_path<"$.cars[].wheels[].snowTires">(encoded, index, index));
+                }
+            }
+        }
+        return {0, text, false};
+    } catch (std::exception const &) {
+        return {0, {}, true};
+    }
+}
+
 template <class T>
 std::string written_by_structs(T const &value)
 {
@@ -365,6 +682,8 @@ struct kind_of_read {
     char const *name;
     oracle::value_reading (*read)(std::string_view);
     std::string (*message)();
+    // A read through the accessors gives the text of its values and not the message.
+    bool gives_a_text = false;
 };
 
 using namespace std::chrono_literals;
@@ -480,5 +799,31 @@ inline const std::array kinds_of_read{
                      return written_by_schema(oracle_types::garage{
                          {a_vehicle()}, {{3, "three"}}, {}, {}, "", oracle_types::sedan{{"maker"}, 4}, 2.5});
                  }},
+    kind_of_read{"schema vehicle accessors", read_schema_accessors<oracle_types::vehicle, true>,
+                 [] { return written_by_schema(a_vehicle()); }, true},
+    kind_of_read{"schema vehicle accessors unverified", read_schema_accessors<oracle_types::vehicle, false>,
+                 [] { return written_by_schema(a_vehicle()); }, true},
+    kind_of_read{"schema numbers accessors", read_schema_accessors<oracle_types::numbers, true>,
+                 [] { return written_by_schema(some_numbers); }, true},
+    kind_of_read{"schema numbers accessors unverified", read_schema_accessors<oracle_types::numbers, false>,
+                 [] { return written_by_schema(some_numbers); }, true},
+    kind_of_read{"schema garage accessors", read_schema_accessors<oracle_types::garage, true>,
+                 [] {
+                     return written_by_schema(oracle_types::garage{
+                         {a_vehicle(), a_vehicle()},
+                         {{1, "one"}, {2, "two"}},
+                         {{-1, {15, 1.0F, true}}},
+                         {1, 2, 3},
+                         "note",
+                         oracle_types::truck{{"maker"}, {{19, 4.5F, false}}},
+                         std::string("label")});
+                 },
+                 true},
+    kind_of_read{"schema garage accessors unverified", read_schema_accessors<oracle_types::garage, false>,
+                 [] {
+                     return written_by_schema(oracle_types::garage{
+                         {a_vehicle()}, {{3, "three"}}, {}, {}, "", oracle_types::sedan{{"maker"}, 4}, 2.5});
+                 },
+                 true},
 };
 }
