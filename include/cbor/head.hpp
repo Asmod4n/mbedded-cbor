@@ -661,37 +661,6 @@ class heads
                !detail::validity::is_typed_array_tag(tag);
     }
 
-    static constexpr std::expected<head, error>
-    decode_typed_array_element(std::uint64_t const tag, std::string_view const elements,
-                               detail::validity::index const position)
-    {
-        std::size_t const size = detail::validity::typed_array_element_size(tag);
-        bool const floating = (tag >> std::to_underlying(rfc8746::bit_field::f) & 1) != 0;
-        bool const signed_integer = (tag >> std::to_underlying(rfc8746::bit_field::s) & 1) != 0;
-        bool const little_endian = (tag >> std::to_underlying(rfc8746::bit_field::e) & 1) != 0;
-        if (size > sizeof(std::uint64_t)) [[unlikely]]
-            return std::unexpected(error::incorrect_type);
-        auto const element = detail::validity::element_span(elements, position, size);
-        std::uint64_t bits = 0;
-        for (std::size_t i = 0; i < size; ++i)
-            bits = bits << std::numeric_limits<std::uint8_t>::digits |
-                   static_cast<std::uint8_t>(element[little_endian ? size - 1 - i : i]);
-        if (floating) {
-            auto const info = size == sizeof(std::uint16_t)
-                                  ? rfc8949::simple_information::half_precision_float
-                              : size == sizeof(std::uint32_t)
-                                  ? rfc8949::simple_information::single_precision_float
-                                  : rfc8949::simple_information::double_precision_float;
-            return head{major_type::simple, std::to_underlying(info), bits};
-        }
-        std::uint64_t const sign = std::uint64_t{1} << (size * std::numeric_limits<std::uint8_t>::digits - 1);
-        if (signed_integer && (bits & sign) != 0) {
-            std::uint64_t const argument = ~(bits | ~(sign - 1));
-            return head{major_type::negative_integer, preferred_argument_info(argument), argument};
-        }
-        return head{major_type::unsigned_integer, preferred_argument_info(bits), bits};
-    }
-
     struct raw_head {
         major_type major;
         std::uint8_t info;
@@ -750,41 +719,6 @@ class heads
                 r != error{}) [[unlikely]]
                 return std::unexpected(r);
         return raw_head{major, info, argument, detail::validity::next(at, initial_byte_size + size)};
-    }
-
-    static std::expected<bool, error> starts_with_definite_byte_string(std::string_view const encoded)
-    {
-        auto const c = read_raw_head<true>(encoded, detail::validity::offset{});
-        if (!c) [[unlikely]]
-            return std::unexpected(c.error());
-        return c->major == major_type::byte_string &&
-               detail::validity::check_definite_length(c->major, c->info).has_value();
-    }
-
-    CBOR_ALWAYS_INLINE static constexpr std::string_view self_described_cbor_content(std::string_view const encoded)
-    {
-        if (encoded.empty() ||
-            static_cast<major_type>(static_cast<std::uint8_t>(encoded.front()) >> rfc8949::additional_information_bits) !=
-                major_type::tag ||
-            additional_information_of(static_cast<std::uint8_t>(encoded.front())) <
-                std::to_underlying(rfc8949::additional_information::two_byte_argument)) [[likely]]
-            return encoded;
-        auto const h = read_raw_head<false>(encoded, detail::validity::offset{});
-        if (h && h->major == major_type::tag && detail::validity::is_self_described_cbor_tag(h->argument))
-            return detail::validity::subspan(encoded, h->at);
-        return encoded;
-    }
-
-    static constexpr detail::validity::offset self_described_cbor_content_at(std::string_view const encoded,
-                                                                             detail::validity::offset at)
-    {
-        for (;;) {
-            auto const h = read_raw_head<false>(encoded, at);
-            if (!h || h->major != major_type::tag ||
-                !detail::validity::is_self_described_cbor_tag(h->argument))
-                return at;
-            at = h->at;
-        }
     }
 
     template <bool Checked>

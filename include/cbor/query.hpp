@@ -31,16 +31,17 @@
 #include <variant>
 #include <vector>
 
-#include "item_size.hpp"
-#include "error.hpp"
-#include "validity.hpp"
-#include "head.hpp"
+#include "core.hpp"
 #include "diagnostic_notation.hpp"
+#include "error.hpp"
+#include "head.hpp"
+#include "item_size.hpp"
 #include "lazy.hpp"
+#include "path.hpp"
 #include "ref.hpp"
 #include "rfc3629.hpp"
-#include "path.hpp"
 #include "rfc9535.hpp"
+#include "validity.hpp"
 
 namespace cbor
 {
@@ -809,7 +810,8 @@ class path
                     if (!rest) [[unlikely]]
                         return {std::move(rest), detail::bytes{}};
                     if (error const refused =
-                            detail::validity::check_typed_array_content(tag, r.major, r.argument).error_or(error{});
+                            detail::validity::check_typed_array_content(tag, r.major, r.argument)
+                                .error_or(error{});
                         refused != error{}) [[unlikely]]
                         return {detail::cursor::fail(refused), detail::bytes{}};
                     return std::move(rest).take(r.argument);
@@ -832,7 +834,8 @@ class path
                         view = embedded.text();
                         c = detail::cursor::over(view, work);
                     }
-                    if (auto const r = detail::validity::check_pending_items(h.major, h.info, h.argument, c.left());
+                    if (auto const r =
+                            detail::validity::check_pending_items(h.major, h.info, h.argument, c.left());
                         !r) [[unlikely]]
                         return std::unexpected(r.error());
                     if (step == top.segment_count)
@@ -860,13 +863,15 @@ class path
                         if (!rest) [[unlikely]]
                             return std::unexpected(rest.kind());
                         std::size_t const elements_at = view.size() - rest.left() - elements.size();
-                        auto const position = detail::validity::check_index(each.index, elements.size() / size);
+                        auto const position =
+                            detail::validity::check_index(each.index, elements.size() / size);
                         if (!position) [[unlikely]]
                             return std::unexpected(position.error());
                         auto [after, element] =
-                            lazy::read_from(view,
-                                            elements_at + static_cast<std::size_t>(std::to_underlying(*position)) * size,
-                                            work)
+                            lazy::read_from(
+                                view,
+                                elements_at + static_cast<std::size_t>(std::to_underlying(*position)) * size,
+                                work)
                                 .take(size);
                         if constexpr (std::is_same_v<T, std::span<std::byte const>>)
                             if (step == top.segment_count)
@@ -880,7 +885,8 @@ class path
                         break;
                     }
                     if (detail::heads::is_typed_array(h)) [[unlikely]]
-                        if (auto elements = typed_array_elements(h.argument, lazy::read_from(view, view.size() - c.left(), work));
+                        if (auto elements = typed_array_elements(
+                                h.argument, lazy::read_from(view, view.size() - c.left(), work));
                             !elements.rest) [[unlikely]]
                             return std::unexpected(elements.rest.kind());
                     if (h.major != major_type::map) [[unlikely]]
@@ -888,7 +894,8 @@ class path
                     detail::bytes named;
                     detail::heads::head key{};
                     if (each.kind == selector::kind::key) {
-                        auto [content, n] = detail::read_head(detail::cursor::over(v.keys, work).skip(each.key_at));
+                        auto [content, n] =
+                            detail::read_head(detail::cursor::over(v.keys, work).skip(each.key_at));
                         if (!content) [[unlikely]]
                             return std::unexpected(error::invalid_path);
                         if (static_cast<major_type>(n.major()) != major_type::text_string) [[unlikely]]
@@ -903,8 +910,8 @@ class path
                     bool found = false;
                     for (std::uint64_t i = 0; i < h.argument && !found; ++i) {
                         std::size_t const key_at = view.size() - c.left();
-                        auto [content, k] = lazy::read_head_within_limits(
-                            lazy::read_from(view, lazy::pass_self_described_cbor_tags(view, key_at, work), work));
+                        auto [content, k] = lazy::read_head_within_limits(lazy::read_from(
+                            view, lazy::pass_self_described_cbor_tags(view, key_at, work), work));
                         if (!content) [[unlikely]]
                             return std::unexpected(content.kind());
                         if (each.kind == selector::kind::key) {
@@ -1362,12 +1369,14 @@ inline std::expected<lazy, error> path::select_index(lazy const &node, std::int6
 {
     node.throw_logic_error_if_no_top_level("cbor::lazy: the lazy holds no top-level item");
     return detail::read_with_new_budget(
-        node.top_level.encoded, [&node, index](detail::cursor, detail::budget &work) -> std::expected<lazy, error> {
+        node.top_level.encoded,
+        [&node, index](detail::cursor, detail::budget &work) -> std::expected<lazy, error> {
             auto const [rest, found] = lazy::resolve(node, work);
             if (!rest) [[unlikely]]
                 return std::unexpected(rest.kind());
             if (found.h.major != major_type::array && !detail::heads::is_typed_array(found.h))
-                return lazy::finish(lazy::find_key(found, detail::heads::preferred_head_of_integer(index), work));
+                return lazy::finish(
+                    lazy::find_key(found, detail::heads::preferred_head_of_integer(index), work));
             return lazy::finish(lazy::select_index(found, index, work));
         });
 }
@@ -1391,7 +1400,8 @@ std::expected<lazy, error> lazy::at_or_error(edn_literal<N> const &key) const
             if (!rest || (major != major_type::unsigned_integer && major != major_type::negative_integer))
                 return std::nullopt;
             return finish(select_integer_key_or_index(
-                *this, detail::heads::head{major, static_cast<std::uint8_t>(h.info()), h.argument}, true, work));
+                *this, detail::heads::head{major, static_cast<std::uint8_t>(h.info()), h.argument}, true,
+                work));
         });
     if (selected)
         return *selected;
@@ -1402,7 +1412,8 @@ inline std::expected<lazy, error> path::find_key(lazy const &node, std::string_v
 {
     node.throw_logic_error_if_no_top_level("cbor::lazy: the lazy holds no top-level item");
     return detail::read_with_new_budget(
-        node.top_level.encoded, [&node, key](detail::cursor, detail::budget &work) -> std::expected<lazy, error> {
+        node.top_level.encoded,
+        [&node, key](detail::cursor, detail::budget &work) -> std::expected<lazy, error> {
             auto [text, literal] = detail::read_head(detail::cursor::over(key, work));
             auto const [rest, found] = lazy::resolve(node, work);
             if (!rest) [[unlikely]]
@@ -1415,8 +1426,8 @@ inline std::expected<lazy, error> path::find_key(lazy const &node, std::string_v
                 return std::unexpected(error::not_indexable);
             std::size_t at = found.content_at;
             for (std::uint64_t i = 0; i < found.h.argument; ++i) {
-                detail::cursor after_key =
-                    detail::well_formedness::skip_item<false>(lazy::read_from(found.source.encoded, at, work));
+                detail::cursor after_key = detail::well_formedness::skip_item<false>(
+                    lazy::read_from(found.source.encoded, at, work));
                 if (!after_key) [[unlikely]]
                     return std::unexpected(after_key.kind());
                 auto const [compared, match] =
@@ -1425,7 +1436,8 @@ inline std::expected<lazy, error> path::find_key(lazy const &node, std::string_v
                     return std::unexpected(compared.kind());
                 if (match)
                     return lazy{found.source, found.source.encoded.size() - after_key.left(), {}};
-                detail::cursor const after_value = detail::well_formedness::skip_item<false>(std::move(after_key));
+                detail::cursor const after_value =
+                    detail::well_formedness::skip_item<false>(std::move(after_key));
                 if (!after_value) [[unlikely]]
                     return std::unexpected(after_value.kind());
                 at = found.source.encoded.size() - after_value.left();
@@ -1551,8 +1563,8 @@ detail::canonical_ids::intern_value(lazy::top_level_item const &source, std::siz
     case major_type::array:
     case major_type::map: {
         bool const map = h.major == major_type::map;
-        if (auto const r = detail::validity::check_pending_items(h.major, h.info, h.argument, content.left()); !r)
-            [[unlikely]]
+        if (auto const r = detail::validity::check_pending_items(h.major, h.info, h.argument, content.left());
+            !r) [[unlikely]]
             return {cursor::fail(r.error()), interned{}};
         std::size_t next = inner.encoded.size() - content.left();
         std::vector<std::uint64_t> items;
@@ -1590,7 +1602,8 @@ detail::canonical_ids::intern_value(lazy::top_level_item const &source, std::siz
     }
 }
 
-inline detail::taken<path::comparables> path::comparables_of(lazy const &a, lazy const &b, detail::budget &work)
+inline detail::taken<path::comparables> path::comparables_of(lazy const &a, lazy const &b,
+                                                             detail::budget &work)
 {
     auto [x_rest, x] = resolved_of(a, work);
     if (!x_rest) [[unlikely]]
@@ -1615,9 +1628,9 @@ constexpr bool path::is_number(detail::heads::head const &h)
 
 inline std::expected<bool, error> path::value_equal(lazy const &a, lazy const &b)
 {
-    return detail::read_with_new_budget(
-        a.top_level.encoded,
-        [&a, &b](detail::cursor, detail::budget &work) { return lazy::finish(value_equal(a, b, work)); });
+    return detail::read_with_new_budget(a.top_level.encoded, [&a, &b](detail::cursor, detail::budget &work) {
+        return lazy::finish(value_equal(a, b, work));
+    });
 }
 
 inline detail::taken<bool> path::value_equal(lazy const &a, lazy const &b, detail::budget &work)
@@ -1731,7 +1744,8 @@ inline std::expected<path::comparable, error> path::length_of(comparable const &
     if (node == nullptr)
         return std::monostate{};
     return detail::read_with_new_budget(
-        node->top_level.encoded, [node](detail::cursor, detail::budget &work) -> std::expected<comparable, error> {
+        node->top_level.encoded,
+        [node](detail::cursor, detail::budget &work) -> std::expected<comparable, error> {
             auto const [rest, found] = resolved_of(*node, work);
             if (!rest) [[unlikely]]
                 return std::unexpected(rest.kind());
@@ -1854,10 +1868,9 @@ inline std::expected<void, error> path::collected_nodes::apply_selector(query_vi
         return true;
     };
     if (s.kind == selector::kind::key || s.kind == selector::kind::index) {
-        auto const child =
-            s.kind == selector::kind::index
-                ? select_index(node, s.index)
-                : find_key(node, lazy::substr(v.keys, s.key_at, s.key_size));
+        auto const child = s.kind == selector::kind::index
+                               ? select_index(node, s.index)
+                               : find_key(node, lazy::substr(v.keys, s.key_at, s.key_size));
         if (child) {
             if (auto const r = append(*child); !r) [[unlikely]]
                 return std::unexpected(r.error());
@@ -1928,10 +1941,9 @@ inline std::expected<lazy, error> path::walk_singular_query(query_view const v, 
     lazy node = root;
     for (segment const &s : v.segments.subspan(top.segment_at, top.segment_count)) {
         selector const &each = v.selectors[s.selector_at];
-        auto const child =
-            each.kind == selector::kind::index
-                ? select_index(node, each.index)
-                : find_key(node, lazy::substr(v.keys, each.key_at, each.key_size));
+        auto const child = each.kind == selector::kind::index
+                               ? select_index(node, each.index)
+                               : find_key(node, lazy::substr(v.keys, each.key_at, each.key_size));
         if (!child) [[unlikely]]
             return std::unexpected(child.error());
         node = *child;
@@ -1993,9 +2005,9 @@ auto path::apply_compiled(Walk const &walk)
 
 inline lazy path::literal_of(std::string_view const keys, logical_expr const &e)
 {
-    return lazy{lazy::top_level_item{std::shared_ptr<void const>{},
-                                     detail::dom::decoder::self_described_cbor_content(
-                                         lazy::substr(keys, e.first, e.second))},
+    return lazy{lazy::top_level_item{
+                    std::shared_ptr<void const>{},
+                    detail::dom::decoder::self_described_cbor_content(lazy::substr(keys, e.first, e.second))},
                 0,
                 {}};
 }

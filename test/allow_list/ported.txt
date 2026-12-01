@@ -5,3 +5,6 @@ include/cbor/structs.hpp
 include/cbor/decode.hpp
 include/cbor/item.hpp
 include/cbor/schema.hpp
+include/cbor/lazy.hpp
+include/cbor/path.hpp
+include/cbor/sequence_reader.hpp

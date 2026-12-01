@@ -3,8 +3,11 @@
 #include <cbor/decode.hpp>
 #include <cbor/item.hpp>
 #include <cbor/item_size.hpp>
+#include <cbor/lazy.hpp>
+#include <cbor/query.hpp>
 #include <cbor/schema.hpp>
 #include <cbor/sequence.hpp>
+#include <cbor/sequence_reader.hpp>
 #include <cbor/structs.hpp>
 
 #include <array>
@@ -28,6 +31,141 @@
 
 namespace
 {
+
+using namespace cbor::literals;
+
+template <class T>
+std::size_t every_scalar_of_a_lazy(cbor::lazy const &node)
+{
+    return node.get<T>() ? 1 : 0;
+}
+
+std::size_t every_public_form_of_a_lazy(cbor::lazy const &node)
+{
+    std::size_t sizes = node.encoded().size() + static_cast<std::size_t>(node.size().value_or(0)) +
+                        (node.empty().value_or(true) ? 1 : 0) +
+                        std::to_underlying(node.type().value_or(cbor::type::null));
+    sizes += every_scalar_of_a_lazy<std::uint64_t>(node) + every_scalar_of_a_lazy<std::int8_t>(node) +
+             every_scalar_of_a_lazy<cbor::uint128>(node) + every_scalar_of_a_lazy<cbor::int128>(node) +
+             every_scalar_of_a_lazy<double>(node) + every_scalar_of_a_lazy<float>(node) +
+             every_scalar_of_a_lazy<bool>(node) + every_scalar_of_a_lazy<std::nullptr_t>(node) +
+             every_scalar_of_a_lazy<cbor::simple_value>(node) + every_scalar_of_a_lazy<std::string>(node) +
+             every_scalar_of_a_lazy<std::string_view>(node) +
+             every_scalar_of_a_lazy<std::span<std::byte const>>(node) +
+             every_scalar_of_a_lazy<cbor::typed_array>(node);
+#ifdef __STDCPP_FLOAT128_T__
+    sizes += every_scalar_of_a_lazy<std::float128_t>(node);
+#endif
+    sizes += node.at("a") ? 1 : 0;
+    sizes += node.at(0) ? 1 : 0;
+    sizes += node.at(std::uint64_t{1}) ? 1 : 0;
+    sizes += node.at(cbor::int128{-1}) ? 1 : 0;
+    sizes += node.at(cbor::uint128{1}) ? 1 : 0;
+    sizes += node.at("h'01'"_edn) ? 1 : 0;
+    sizes += node.at("1"_edn) ? 1 : 0;
+    sizes += node.to_item() ? 1 : 0;
+    if (auto const elements = node.elements()) {
+        sizes += static_cast<std::size_t>(elements->size());
+        auto element = elements->begin();
+        cbor::lazy_elements::iterator const first = element;
+        while (element != elements->end()) {
+            sizes += (*element) ? 1 : 0;
+            ++element;
+            sizes += element == first ? 1 : 0;
+            if (element != elements->end())
+                element++;
+        }
+    }
+    if (auto const entries = node.entries()) {
+        sizes += static_cast<std::size_t>(entries->size());
+        auto entry = entries->begin();
+        cbor::lazy_entries::iterator const first = entry;
+        while (entry != entries->end()) {
+            sizes += (*entry) ? 1 : 0;
+            ++entry;
+            sizes += entry == first ? 1 : 0;
+            if (entry != entries->end())
+                entry++;
+        }
+    }
+    sizes += node.at_path<"$.a[0]">() ? 1 : 0;
+    sizes += node.at_path<"$.a", std::int64_t>() ? 1 : 0;
+    sizes += node.at_path<"$[0]", double>() ? 1 : 0;
+    sizes += node.at_path<"$.a", std::string_view>() ? 1 : 0;
+    sizes += node.at_path<"$.a", std::span<std::byte const>>() ? 1 : 0;
+    sizes += node.at_path<"$[0]", cbor::typed_array>() ? 1 : 0;
+    for (auto const &nodes :
+         {node.at_path<"$", cbor::nodelist>(), node.at_path<"$[*]", cbor::nodelist>(),
+          node.at_path<"$..a", cbor::nodelist>(), node.at_path<"$[0:2]", cbor::nodelist>(),
+          node.at_path<"$[::-1]", cbor::nodelist>(), node.at_path<"$['a', 0, h'01']", cbor::nodelist>(),
+          node.at_path<"$[?@.a > 1 && @.b == 'x' || !@.c]", cbor::nodelist>(),
+          node.at_path<"$[?length(@) >= 1 && count(@.*) != 0 && value(@..a) <= 1]", cbor::nodelist>(),
+          node.at_path<"$[?@ == $[0] || @ < $.a.b || $..c]", cbor::nodelist>()})
+        sizes += nodes ? nodes->size() : 0;
+    return sizes;
+}
+
+std::size_t every_public_form_of_a_path(std::string_view const encoded, std::string_view const path)
+{
+    auto const owner = std::make_shared<std::string const>(encoded);
+    std::size_t sizes = 0;
+    sizes += cbor::at_path<"$.a", std::int64_t>(encoded) ? 1 : 0;
+    sizes += cbor::at_path<"$[0]", bool>(std::as_bytes(std::span(encoded))) ? 1 : 0;
+    sizes += cbor::at_path<"$.a", std::string>(encoded) ? 1 : 0;
+    sizes += cbor::at_path<"$.a", std::vector<std::byte>>(encoded) ? 1 : 0;
+    sizes += cbor::at_path<"$.a", std::string_view>(owner, encoded) ? 1 : 0;
+    sizes += cbor::at_path<"$.a", std::span<std::byte const>>(owner) ? 1 : 0;
+    sizes += cbor::at_path<"$.a", cbor::typed_array>(std::string(encoded)) ? 1 : 0;
+    if (auto const q = cbor::path::compile<std::int64_t>(path)) {
+        sizes += cbor::at_path(encoded, *q) ? 1 : 0;
+        sizes += cbor::at_path(std::as_bytes(std::span(encoded)), *q) ? 1 : 0;
+    }
+    if (auto const q = cbor::path::compile<double>(path))
+        sizes += cbor::at_path(encoded, *q) ? 1 : 0;
+    if (auto const q = cbor::path::compile<std::string_view>(path)) {
+        sizes += cbor::at_path(owner, encoded, *q) ? 1 : 0;
+        sizes += cbor::at_path(owner, *q) ? 1 : 0;
+        sizes += cbor::at_path(std::string(encoded), *q) ? 1 : 0;
+    }
+    if (auto const q = cbor::path::compile<std::span<std::byte const>>(path))
+        sizes += cbor::at_path(owner, *q) ? 1 : 0;
+    if (auto const q = cbor::path::compile<cbor::typed_array>(path))
+        sizes += cbor::at_path(owner, *q) ? 1 : 0;
+    if (auto const q = cbor::path::compile<cbor::lazy>(path)) {
+        cbor::path::query<cbor::lazy> copy = *q;
+        cbor::path::query<cbor::lazy> const moved = std::move(copy);
+        sizes += cbor::at_path(owner, encoded, moved) ? 1 : 0;
+        sizes += cbor::at_path(owner, moved) ? 1 : 0;
+    }
+    if (auto const q = cbor::path::compile<cbor::nodelist>(path)) {
+        if (auto const nodes = cbor::at_path(owner, *q))
+            sizes += nodes->size();
+        if (auto const root = cbor::lazy::view(owner))
+            sizes += root->at_path(*q) ? 1 : 0;
+    }
+    return sizes;
+}
+
+std::size_t every_public_form_of_a_sequence_reader(std::string_view const encoded)
+{
+    std::size_t sizes = 0;
+    cbor::sequence_reader reader;
+    reader.feed(encoded);
+    reader.feed(std::as_bytes(std::span(encoded)));
+    std::string const kept(encoded);
+    reader.feed(kept);
+    reader.feed(std::string(encoded));
+    reader.feed(std::make_shared<std::string const>(encoded));
+    while (!reader.empty()) {
+        auto const item = reader.next();
+        if (!item)
+            break;
+        sizes += every_public_form_of_a_lazy(*item);
+    }
+    cbor::sequence_reader moved = std::move(reader);
+    reader = std::move(moved);
+    return sizes;
+}
 
 std::size_t every_public_form_of_an_item(cbor::item const node)
 {
@@ -87,6 +225,14 @@ std::size_t every_public_form_of_the_ported_headers(std::string_view const encod
         if (auto const inner = cbor::encoded_cbor_data_item(*tree, **tree))
             sizes += every_public_form_of_an_item(*inner);
     }
+    if (auto const root = cbor::lazy::view(owner))
+        sizes += every_public_form_of_a_lazy(*root);
+    if (auto const root = cbor::lazy::view(owner, std::string_view(*owner)))
+        sizes += every_public_form_of_a_lazy(*root);
+    if (auto const root = cbor::lazy::adopt(std::string(encoded)))
+        sizes += every_public_form_of_a_lazy(*root);
+    sizes += every_public_form_of_a_path(encoded, "$.a[?@ > 1]");
+    sizes += every_public_form_of_a_sequence_reader(encoded);
     return sizes;
 }
 

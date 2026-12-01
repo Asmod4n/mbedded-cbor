@@ -63,14 +63,16 @@ class well_formedness
                 return std::move(rest);
             auto const major = static_cast<major_type>(h.major());
             if (major == major_type::byte_string || major == major_type::text_string) {
-                if (error const exceeded = validity::check_argument<Checked>(major, h.argument).error_or(error{});
+                if (error const exceeded =
+                        validity::check_argument<Checked>(major, h.argument).error_or(error{});
                     exceeded != error{}) [[unlikely]]
                     return cursor::fail(exceeded);
                 c = std::move(rest).skip(h.argument);
                 if (!c) [[unlikely]]
                     return c;
             } else if (major == major_type::array || major == major_type::map) {
-                if (error const exceeded = validity::check_argument<Checked>(major, h.argument).error_or(error{});
+                if (error const exceeded =
+                        validity::check_argument<Checked>(major, h.argument).error_or(error{});
                     exceeded != error{}) [[unlikely]]
                     return cursor::fail(exceeded);
                 bool const fits = major == major_type::map ? open.add_pairs(h.argument, rest)
@@ -120,10 +122,6 @@ class well_formedness
     friend struct cbor::lazy_entries;
 
     friend class cbor::path;
-
-    friend class cbor::sequence_reader;
-
-    friend class validity;
 
     friend class canonical_ids;
 };

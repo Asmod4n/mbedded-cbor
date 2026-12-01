@@ -21,6 +21,7 @@
 #include <utility>
 #include <vector>
 
+#include "core.hpp"
 #include "error.hpp"
 #include "head.hpp"
 #include "lazy.hpp"
@@ -347,8 +348,8 @@ private:
             else if (piece_first != pieces.size())
                 window = lazy::substr(pieces[piece_first].bytes, piece_offset,
                                       pieces[piece_first].bytes.size() - piece_offset);
-            error const r =
-                detail::read_with_new_budget(window, [this, window](detail::cursor, detail::budget &work) noexcept {
+            error const r = detail::read_with_new_budget(
+                window, [this, window](detail::cursor, detail::budget &work) noexcept {
                     return scan_item(window, work).kind();
                 });
             if (r == error{}) {
