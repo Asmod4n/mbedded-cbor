@@ -14,6 +14,7 @@
 #pragma once
 
 #include <algorithm>
+#include <any>
 #include <array>
 #include <bit>
 #include <bitset>
@@ -370,8 +371,8 @@ class basic_generic
     static constexpr bool holds_pointer = any_reached<[]<class V>() { return is_object_pointer<V>; }, R>();
 
     struct mark {
-        void *object;
-        void const *type;
+        std::any object;
+        char const *type;
         bool complete;
     };
 
@@ -879,9 +880,9 @@ class basic_generic
         } else {
             std::size_t const index = x.objects.marks.size();
             x.objects.marks.push_back(
-                {x.objects.in_place ? static_cast<void *>(std::addressof(out)) : nullptr, &class_id<U>, false});
+                {x.objects.in_place ? std::any(std::addressof(out)) : std::any(), &class_id<U>, false});
             cursor after = read_generic(std::move(c), x, out);
-            x.objects.marks[index].complete = true;
+            x.objects.marks.at(index).complete = true;
             return after;
         }
     }
@@ -903,8 +904,8 @@ class basic_generic
             auto const index = detail::value_sharing::check_sharedref_index(h.argument, x.objects.marks.size());
             if (!index) [[unlikely]]
                 return cursor::fail(index.error());
-            mark const &named = x.objects.marks[std::to_underlying(*index)];
-            if ((is_smart_pointer<U> && !is_shared_ptr<U>) || named.object == nullptr ||
+            mark const &named = x.objects.marks.at(std::to_underlying(*index));
+            if ((is_smart_pointer<U> && !is_shared_ptr<U>) || !named.object.has_value() ||
                 named.type != &class_id<pointee_t<U>>) [[unlikely]]
                 return cursor::fail(error::incorrect_type);
             if (named.complete) [[unlikely]]
@@ -912,7 +913,7 @@ class basic_generic
             if constexpr (is_smart_pointer<U>) {
                 return cursor::fail(error::cyclic_data_structure);
             } else {
-                out = static_cast<pointee_t<U> *>(named.object);
+                out = std::any_cast<pointee_t<U> *>(named.object);
                 return std::move(rest);
             }
         }
@@ -924,7 +925,7 @@ class basic_generic
         return well_formedness::skip_item(std::move(c), [&x](std::uint64_t const tag) {
             if constexpr (reads_shared_values<X>) {
                 if (tag == std::to_underlying(rfc8949::tag_number::shareable))
-                    x.objects.marks.push_back({nullptr, nullptr, true});
+                    x.objects.marks.push_back({std::any(), nullptr, true});
             } else {
                 static_cast<void>(x);
                 static_cast<void>(tag);
@@ -1782,7 +1783,7 @@ class basic_generic
                     if constexpr (reads_shared_values<X>)
                         if (key.major == major_type::tag &&
                             key.argument == std::to_underlying(rfc8949::tag_number::shareable))
-                            x.objects.marks.push_back({nullptr, nullptr, true});
+                            x.objects.marks.push_back({std::any(), nullptr, true});
                     for (std::uint64_t i = 0; i < items; ++i) {
                         c = skip_value(std::move(c), x);
                         if (!c) [[unlikely]]
@@ -1820,7 +1821,7 @@ class basic_generic
         }(std::make_index_sequence<count>());
         std::array<std::size_t, count> const order = detail::reflection::keys_sorted(keys);
         if (std::ranges::adjacent_find(order, {}, [&](std::size_t const i) {
-                return detail::reflection::key_encoding_of(keys[i]);
+                return detail::reflection::key_encoding_of(keys.at(i));
             }) != std::ranges::end(order))
             std::unreachable();
         return order;
@@ -2446,7 +2447,7 @@ class basic_generic
             static constexpr auto order = key_order<U>();
             std::expected<std::size_t, error> written = at;
             [&]<std::size_t... J>(std::index_sequence<J...>) {
-                ((written = written.and_then([&](std::size_t const w) { return write_member<order[J]>(out, w, value); })), ...);
+                ((written = written.and_then([&](std::size_t const w) { return write_member<std::get<J>(order)>(out, w, value); })), ...);
             }(std::make_index_sequence<order.size()>());
             return written;
         }

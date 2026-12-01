@@ -3,7 +3,7 @@
 # From std::string_view the list holds only a construction, a copy, size and empty. chars_of, the read of a
 # std::expected with * and the checks of cbor::detail::validity are code from before the core: an entry goes
 # when its header is ported.
-cast	major_type		unsigned int
+# item_size.hpp and sequence.hpp.
 construct	result<std::size_t>		void (std::expected<unsigned long, cbor::error> &&)
 construct	std::expected<std::size_t, error>		void () noexcept(is_nothrow_default_constructible_v<unsigned long>)
 construct	std::expected<std::size_t, error>		void (const expected<unsigned long, cbor::error> &) noexcept
@@ -11,35 +11,900 @@ construct	std::expected<std::size_t, error>		void (unexpected<cbor::error> &&) n
 construct	std::expected<std::size_t, error>		void (unsigned long &&) noexcept(is_nothrow_constructible_v<unsigned long, unsigned long>)
 construct	std::shared_ptr<const void>		void () noexcept
 construct	std::shared_ptr<const void>		void (const shared_ptr<const void> &) noexcept
-construct	std::shared_ptr<const void>		void (shared_ptr<const void> &&) noexcept
-construct	std::string_view		void () noexcept
-construct	std::string_view		void (const basic_string_view<char> &) noexcept
-construct	std::unexpected<cbor::error>		void (cbor::error &&) noexcept(is_nothrow_constructible_v<cbor::error, cbor::error>)
 construct	value_type		void (std::basic_string_view<char> &&)
 dependent		chars_of	
 dependent		is_array_v	
 dependent		item_size	
 dependent		move	
 dependent		throw_logic_error_if_null	
-function		chars_of	std::string_view (const std::basic_string<char> &) noexcept
-function		chars_of	std::string_view (const std::basic_string_view<char> &) noexcept
 function		chars_of	std::string_view (const std::span<const std::byte> &) noexcept
-function		check_argument	std::expected<void, error> (const major_type, const std::uint64_t)
-function		move	typename std::remove_reference<cbor::detail::cursor &>::type &&(cbor::detail::cursor &) noexcept
-function		move	typename std::remove_reference<std::shared_ptr<const std::basic_string<char, std::char_traits<char>, std::allocator<char>>> &>::type &&(std::shared_ptr<const std::basic_string<char>> &) noexcept
-function		move	typename std::remove_reference<std::shared_ptr<const void> &>::type &&(std::shared_ptr<const void> &) noexcept
 function		operator*	const unsigned long &() const & noexcept
-function		operator*	element_type &() const noexcept
 function		operator=	_Assignable<shared_ptr<const std::basic_string<char, std::char_traits<char>, std::allocator<char>>>> (shared_ptr<const std::basic_string<char, std::char_traits<char>, std::allocator<char>>> &&) noexcept
-function		operator=	basic_string_view<char> &(const basic_string_view<char> &) noexcept
 function		operator=	expected<unsigned long, cbor::error> &(expected<unsigned long, cbor::error> &&) noexcept(__and_v<is_nothrow_move_constructible<unsigned long>, is_nothrow_move_constructible<cbor::error>, is_nothrow_move_assignable<unsigned long>, is_nothrow_move_assignable<cbor::error>>)
-function		throw_logic_error_if_empty	void (const std::shared_ptr<const void> &, const char *const)
-function		throw_logic_error_if_null	void (const std::shared_ptr<const std::basic_string<char, std::char_traits<char>, std::allocator<char>>> &, const char *const)
 member	const std::basic_string_view<char>	size	
 member	const std::expected<std::size_t, error>	error	
 member	const std::expected<std::size_t, error>	operator bool	
 member	const std::expected<unsigned long, cbor::error>	operator bool	
 member	const std::expected<unsigned long, cbor::error>	value_or	size_type
 member	const std::string_view	empty	
+# structs.hpp, the read path: structs::decode and structs::decode_cycles. It fills the value of the caller, so it
+# calls the members of the containers, of the pointers and of the clocks of the standard library that add a value.
+# It reads the bytes of a text and of a byte string through bytes::text. Code from before the core that it still
+# calls: the checks of cbor::detail::validity, the head predicates and the bignum conversion of head.hpp, the
+# float conversion of ieee754.hpp, the type traits of schema.hpp and the stack check check_recursion_limit.
+cast	U		<dependent type>
+cast	U		const std::uint64_t
+cast	U		uint128
+cast	V		<dependent type>
+cast	__int128		__int128
+cast	bool		<dependent type>
+cast	bool		bool
+cast	long		long
+cast	major_type		unsigned int
+cast	simple_value		std::uint64_t
+cast	std::size_t		<dependent type>
+cast	std::size_t		unsigned long
+cast	std::uint64_t		<dependent type>
+cast	std::uint8_t		std::uint8_t
+cast	std::unexpected<cbor::error>		const error
+cast	void		<dependent type>
+cast	void		X
+cast	void		bool
+cast	void		cbor::detail::basic_generic<false>::object_decoder<cbor::detail::basic_generic<false>::kept_targets>
+cast	void		const std::uint64_t
+construct	basic_string_view<char, std::char_traits<char>>		void (const basic_string_view<char> &) noexcept
+construct	const_iterator		void (const __normal_iterator<float *, std::vector<float, std::allocator<float>>> &) noexcept
+construct	const_iterator		void (const __normal_iterator<unit::inner *, std::vector<unit::inner, std::allocator<unit::inner>>> &) noexcept
+construct	const_iterator		void (const __normal_iterator<unit::tree *, std::vector<unit::tree, std::allocator<unit::tree>>> &) noexcept
+construct	const_iterator		void (const __normal_iterator<unsigned char *, std::vector<unsigned char, std::allocator<unsigned char>>> &) noexcept
+construct	const_iterator		void (const iterator &) noexcept
+construct	const_iterator		void (const std::_Deque_iterator<short, short &, short *> &) noexcept
+construct	detail::heads::head		void (const head &) noexcept
+construct	optional<cbor::rfc9581::timescale>		void (const cbor::rfc9581::timescale &) noexcept(is_nothrow_constructible_v<cbor::rfc9581::timescale, const cbor::rfc9581::timescale &>)
+construct	owning<unit::ring>		void (std::shared_ptr<const unit::ring>)
+construct	shared_ptr<unit::inner>		void (nullptr_t) noexcept
+construct	std::any		void (int *&&)
+construct	std::any		void (unit::ring *&&)
+construct	std::bitset<count>		void () noexcept
+construct	std::chrono::duration<long, std::ratio<1, 1000000000>>		void () noexcept
+construct	std::chrono::duration<long, std::ratio<1, 1000000000>>		void (const duration<long, std::ratio<1, 1000000000>> &) noexcept
+construct	std::chrono::duration<long, std::ratio<1, 1000>>		void () noexcept
+construct	std::chrono::duration<long, std::ratio<1, 1000>>		void (const duration<long, std::ratio<1, 1000>> &) noexcept
+construct	std::chrono::duration<long>		void () noexcept
+construct	std::chrono::duration<long>		void (const duration<long> &) noexcept
+construct	std::chrono::seconds		void (const duration<long> &) noexcept
+construct	std::chrono::sys_time<D>		void ()
+construct	std::chrono::sys_time<std::chrono::duration<long, std::ratio<1, 1000>>>		void ()
+construct	std::chrono::time_point<std::chrono::system_clock, std::chrono::duration<long, std::ratio<1, 1000>>>		void ()
+construct	std::chrono::time_point<std::chrono::system_clock, std::chrono::duration<long>>		void ()
+construct	std::chrono::year_month_day		void () noexcept
+construct	std::expected<D, error>		void () noexcept(is_nothrow_default_constructible_v<std::chrono::duration<long, std::ratio<1, 1000>>>)
+construct	std::expected<D, error>		void () noexcept(is_nothrow_default_constructible_v<std::chrono::duration<long>>)
+construct	std::expected<double, error>		void (unexpected<cbor::error> &&) noexcept(is_nothrow_constructible_v<cbor::error, cbor::error>)
+construct	std::expected<float, error>		void (unexpected<cbor::error> &&) noexcept(is_nothrow_constructible_v<cbor::error, cbor::error>)
+construct	std::expected<int, error>		void (unexpected<cbor::error> &&) noexcept(is_nothrow_constructible_v<cbor::error, cbor::error>)
+construct	std::expected<long, error>		void (unexpected<cbor::error> &&) noexcept(is_nothrow_constructible_v<cbor::error, cbor::error>)
+construct	std::expected<owning<unit::ring>, error>		void (cbor::owning<unit::ring> &&) noexcept(is_nothrow_constructible_v<cbor::owning<unit::ring>, cbor::owning<unit::ring>>)
+construct	std::expected<owning<unit::ring>, error>		void (unexpected<cbor::error> &&) noexcept(is_nothrow_constructible_v<cbor::error, cbor::error>)
+construct	std::expected<ref<unit::every_form>, error>		void (cbor::ref<unit::every_form> &&) noexcept(is_nothrow_constructible_v<cbor::ref<unit::every_form>, cbor::ref<unit::every_form>>)
+construct	std::expected<ref<unit::every_form>, error>		void (unexpected<cbor::error> &&) noexcept(is_nothrow_constructible_v<cbor::error, cbor::error>)
+construct	std::expected<short, error>		void (unexpected<cbor::error> &&) noexcept(is_nothrow_constructible_v<cbor::error, cbor::error>)
+construct	std::expected<std::chrono::duration<long, std::ratio<1, 1000>>, error>		void (const std::chrono::duration<long, std::ratio<1, 1000>> &&) noexcept(is_nothrow_constructible_v<std::chrono::duration<long, std::ratio<1, 1000>>, const std::chrono::duration<long, std::ratio<1, 1000>>>)
+construct	std::expected<std::chrono::duration<long, std::ratio<1, 1000>>, error>		void (unexpected<cbor::error> &&) noexcept(is_nothrow_constructible_v<cbor::error, cbor::error>)
+construct	std::expected<std::chrono::duration<long, std::ratio<1, 1>>, error>		void (const std::chrono::duration<long> &&) noexcept(is_nothrow_constructible_v<std::chrono::duration<long>, const std::chrono::duration<long>>)
+construct	std::expected<std::chrono::duration<long, std::ratio<1, 1>>, error>		void (unexpected<cbor::error> &&) noexcept(is_nothrow_constructible_v<cbor::error, cbor::error>)
+construct	std::expected<unit::every_form, error>		void (unexpected<cbor::error> &&) noexcept(is_nothrow_constructible_v<cbor::error, cbor::error>)
+construct	std::expected<unit::every_form, error>		void (unit::every_form &&) noexcept(is_nothrow_constructible_v<unit::every_form, unit::every_form>)
+construct	std::expected<unsigned char, error>		void (unexpected<cbor::error> &&) noexcept(is_nothrow_constructible_v<cbor::error, cbor::error>)
+construct	std::expected<void, error>		void () noexcept
+construct	std::expected<void, error>		void (unexpected<cbor::error> &&) noexcept(is_nothrow_constructible_v<cbor::error, cbor::error>)
+construct	std::ispanstream		void (std::basic_string_view<char> &&)
+construct	std::optional<rfc9581::map_key>		void () noexcept
+construct	std::optional<rfc9581::timescale>		void () noexcept
+construct	std::optional<std::pair<std::uint64_t, rfc9581::map_key>>		void () noexcept
+construct	std::optional<std::string_view>		void () noexcept
+construct	std::optional<std::string_view>		void (const optional<std::basic_string_view<char>> &) noexcept
+construct	std::optional<std::variant<std::int64_t, double>>		void () noexcept
+construct	std::shared_ptr<const void>		void (const shared_ptr<cbor::structs<unit::every_form>::owner_of_targets> &) noexcept
+construct	std::span<const char>		void (const span<const char> &) noexcept
+construct	std::span<remove_reference_t<ranges::range_reference_t<std::basic_string_view<char, std::char_traits<char>> &>>>		void (std::basic_string_view<char> &&) noexcept(noexcept(ranges::data(__range)) && noexcept(ranges::size(__range)))
+construct	std::span<remove_reference_t<ranges::range_reference_t<std::basic_string_view<char, std::char_traits<char>> &>>>		void (std::basic_string_view<char> &) noexcept(noexcept(ranges::data(__range)) && noexcept(ranges::size(__range)))
+construct	std::string_view		void () noexcept
+construct	std::string_view		void (const basic_string_view<char> &) noexcept
+construct	std::unexpected<cbor::error>		void (cbor::error &&) noexcept(is_nothrow_constructible_v<cbor::error, cbor::error>)
+construct	std::unexpected<cbor::error>		void (cbor::error &) noexcept(is_nothrow_constructible_v<cbor::error, cbor::error &>)
+construct	std::unexpected<cbor::error>		void (const cbor::error &) noexcept(is_nothrow_constructible_v<cbor::error, const cbor::error &>)
+construct	std::vector<mark>		void () noexcept
+construct	type_identity_t<basic_string_view<char, std::char_traits<char>>>		void (const basic_string_view<char> &) noexcept
+construct	unit::every_form		void (every_form &&) noexcept(false)
+construct	value_type		void (const shared_ptr<unit::inner> &) noexcept
+construct	value_type		void (const shared_ptr<unit::ring> &) noexcept
+dependent		>	
+dependent		D	
+dependent		U	
+dependent		U::number	
+dependent		and_then	
+dependent		any_cast	
+dependent		ascend	
+dependent		assign	
+dependent		at	
+dependent		capacity	
+dependent		check_clock_range	
+dependent		check_epoch_ticks	
+dependent		check_exact_ticks	
+dependent		check_extended_time_ticks	
+dependent		check_number_range	
+dependent		check_shifted_ticks	
+dependent		clear	
+dependent		clock_cast	
+dependent		complete	
+dependent		convert_tai_to_utc	
+dependent		convert_to_utc	
+dependent		convert_utc_to_tai	
+dependent		decode_float	
+dependent		decode_value	
+dependent		descend	
+dependent		emplace	
+dependent		emplace_back	
+dependent		emplace_hint	
+dependent		end	
+dependent		error	
+dependent		error_or	
+dependent		exchange	
+dependent		extended_time<D>	
+dependent		extent_v	
+dependent		has_fixed_underlying_type	
+dependent		has_value	
+dependent		head_accepted	
+dependent		holds_itself	
+dependent		holds_raw_pointer	
+dependent		in_place	
+dependent		integer_value	
+dependent		is_char_array	
+dependent		is_enum_v	
+dependent		is_floating_point_v	
+dependent		is_integral_v	
+dependent		is_local_time	
+dependent		is_multimap	
+dependent		is_optional	
+dependent		is_shared_ptr	
+dependent		is_std_list	
+dependent		is_tagged_standard_type	
+dependent		is_unsigned_v	
+dependent		is_wide_integer	
+dependent		kept	
+dependent		key_matches	
+dependent		kind	
+dependent		little_endian	
+dependent		lower_bound	
+dependent		make_shared	
+dependent		make_unique	
+dependent		min	
+dependent		min_encoded_size	
+dependent		min_key_size	
+dependent		object	
+dependent		ok	
+dependent		out	
+dependent		owning<T>	
+dependent		parse	
+dependent		parse_text	
+dependent		push_back	
+dependent		read	
+dependent		read_epoch	
+dependent		read_epoch_days	
+dependent		read_extended_time	
+dependent		read_generic	
+dependent		read_generic_value	
+dependent		read_in_place	
+dependent		read_integer	
+dependent		read_members	
+dependent		read_ptp_ticks	
+dependent		read_sequence	
+dependent		read_shareable	
+dependent		read_sharedref	
+dependent		read_struct	
+dependent		read_tag_content	
+dependent		read_target	
+dependent		read_tuple	
+dependent		read_typed_array_elements	
+dependent		read_variant	
+dependent		read_wide_integer	
+dependent		read_with_new_budget	
+dependent		reads_byte_string	
+dependent		reads_shared_values	
+dependent		reads_typed_array	
+dependent		ref<T>	
+dependent		reserve	
+dependent		reset	
+dependent		resize	
+dependent		second	
+dependent		set	
+dependent		size	
+dependent		skip_item	
+dependent		skip_value	
+dependent		std::any	
+dependent		std::chrono::sys_time<D>	
+dependent		std::chrono::tai_time<D>	
+dependent		std::integral_constant<std::size_t, I>	
+dependent		std::make_index_sequence<count>	
+dependent		std::make_index_sequence<detail::pfr::tuple_size_v<U>>	
+dependent		std::make_index_sequence<std::tuple_size_v<U>>	
+dependent		std::make_index_sequence<std::variant_size_v<U>>	
+dependent		std::numeric_limits<U>::max	
+dependent		std::shared_ptr<T const>	
+dependent		std::unexpected	
+dependent		struct_readable	
+dependent		tag_number_of	
+dependent		test	
+dependent		ticks	
+dependent		time_since_epoch	
+dependent		timescale	
+dependent		to_underlying	
+dependent		try_emplace	
+dependent		type	
+dependent		value	
+dependent		value_or	
+dependent		variant_size_v	
+dependent		visit	
+dependent		work	
+dependent		zone	
+function		abs	enable_if_t<numeric_limits<long>::is_signed, duration<long, std::ratio<1, 1>>> (duration<long, std::ratio<1, 1>>)
+function		addressof	int *(int &) noexcept
+function		addressof	unit::ring *(unit::ring &) noexcept
+function		any_cast	unit::ring *(const any &)
+function		as_bytes	span<const byte, 18446744073709551615UL == dynamic_extent ? dynamic_extent : 18446744073709551615UL * sizeof(const char)> (span<const char, 18446744073709551615UL>) noexcept
+function		bytes_fit	bool (const std::uint64_t, const std::size_t)
+function		check_argument	std::expected<void, error> (const major_type, const std::uint64_t)
+function		check_bytes_left	std::expected<void, error> (const std::uint64_t, const std::size_t)
+function		check_clock_range	std::expected<void, error> (const std::chrono::duration<long, std::ratio<1, 1000>>, const std::chrono::seconds)
+function		check_clock_range	std::expected<void, error> (const std::chrono::duration<long>, const std::chrono::seconds)
+function		check_day_count	std::expected<void, error> (const std::chrono::days::rep)
+function		check_epoch_ticks	std::expected<std::chrono::duration<long, std::ratio<1, 1000000000>>, error> (const double)
+function		check_epoch_ticks	std::expected<std::chrono::duration<long, std::ratio<1, 1000000000>>, error> (const std::int64_t)
+function		check_epoch_ticks	std::expected<std::chrono::duration<long, std::ratio<1, 1000>>, error> (const double)
+function		check_epoch_ticks	std::expected<std::chrono::duration<long, std::ratio<1, 1000>>, error> (const std::int64_t)
+function		check_epoch_ticks	std::expected<std::chrono::duration<long, std::ratio<1, 1>>, error> (const double)
+function		check_epoch_ticks	std::expected<std::chrono::duration<long, std::ratio<1, 1>>, error> (const std::int64_t)
+function		check_exact_ticks	std::expected<std::chrono::duration<long, std::ratio<1, 1000>>, error> (const std::chrono::duration<long, std::ratio<1, 1000>>)
+function		check_exact_ticks	std::expected<std::chrono::duration<long, std::ratio<1, 1>>, error> (const std::chrono::duration<long>)
+function		check_extended_time_entry_once	std::expected<void, error> (const bool)
+function		check_extended_time_key	std::expected<std::optional<rfc9581::map_key>, error> (const major_type, const std::uint64_t)
+function		check_extended_time_map	std::expected<void, error> (const major_type, const std::uint8_t, const std::uint64_t, const std::size_t)
+function		check_extended_time_ticks	std::expected<std::chrono::duration<long, std::ratio<1, 1000000000>>, error> (const std::int64_t, const std::uint64_t, const rfc9581::map_key)
+function		check_extended_time_ticks	std::expected<std::chrono::duration<long, std::ratio<1, 1000>>, error> (const std::int64_t, const std::uint64_t, const rfc9581::map_key)
+function		check_extended_time_ticks	std::expected<std::chrono::duration<long, std::ratio<1, 1>>, error> (const std::int64_t, const std::uint64_t, const rfc9581::map_key)
+function		check_key_unique	std::expected<void, error> (const bool)
+function		check_limit	std::expected<void, error> (const std::uint64_t, const std::size_t, const error)
+function		check_magnitude_size	std::expected<void, error> (const std::size_t, const std::size_t)
+function		check_number_range	std::expected<void, error> (const bool, const unsigned __int128)
+function		check_number_range	std::expected<void, error> (const bool, const unsigned long)
+function		check_pending_items	std::expected<void, error> (const major_type, const std::uint8_t, const std::uint64_t, const std::size_t)
+function		check_recursion_limit	std::expected<void, error> ()
+function		check_seconds_of_days	std::expected<std::int64_t, error> (const std::int64_t)
+function		check_sharedref_index	std::expected<index, error> (const std::uint64_t, const std::size_t)
+function		check_shifted_ticks	std::expected<std::chrono::duration<long, std::ratio<1, 1000>>, error> (const std::chrono::duration<long, std::ratio<1, 1000>>, const std::chrono::seconds)
+function		check_shifted_ticks	std::expected<std::chrono::duration<long, std::ratio<1, 1>>, error> (const std::chrono::duration<long>, const std::chrono::seconds)
+function		check_tag_content	std::expected<void, error> (const std::uint64_t, const major_type)
+function		check_time_zone	std::expected<const std::chrono::time_zone *, error> (const std::string_view)
+function		check_timescale	std::expected<rfc9581::timescale, error> (const major_type, const std::uint64_t)
+function		check_typed_array	std::expected<void, error> (const std::uint64_t, const std::uint64_t)
+function		clock_cast	decltype(std::chrono::tai_clock::from_utc(__t)) (const time_point<std::chrono::system_clock, std::chrono::duration<long, std::ratio<1, 1000>>> &)
+function		clock_cast	decltype(std::chrono::tai_clock::to_utc(__t)) (const time_point<std::chrono::tai_clock, std::chrono::duration<long, std::ratio<1, 1000>>> &)
+function		clock_cast	decltype(std::filesystem::__file_clock::from_sys(__t)) (const time_point<std::chrono::system_clock, std::chrono::duration<long, std::ratio<1, 1>>> &)
+function		clock_cast	decltype(std::filesystem::__file_clock::to_sys(__t)) (const time_point<std::filesystem::__file_clock, std::chrono::duration<long, std::ratio<1, 1>>> &)
+function		clock_cast	sys_time<common_type_t<std::chrono::duration<long, std::ratio<1, 1000>>, seconds>> (const time_point<std::chrono::tai_clock, std::chrono::duration<long, std::ratio<1, 1000>>> &)
+function		clock_cast	sys_time<common_type_t<std::chrono::duration<long, std::ratio<1, 1>>, seconds>> (const time_point<std::chrono::tai_clock, std::chrono::duration<long, std::ratio<1, 1>>> &)
+function		convert_bignum_to_integer	std::optional<head> (const std::uint64_t, const std::span<const char>)
+function		count_enclosed_data_items	std::uint64_t (const major_type, const std::uint64_t)
+function		declval	auto () noexcept -> decltype(__declval<unit::every_form &>(0))
+function		declval	auto () noexcept -> decltype(__declval<unit::ring &>(0))
+function		decode_float	double (const std::uint8_t, const std::uint64_t)
+function		decode_float	float (const std::uint8_t, const std::uint64_t)
+function		eof	int_type () noexcept
+function		exchange	bool (bool &, const bool &) noexcept(__and_<is_nothrow_move_constructible<bool>, is_nothrow_assignable<bool &, const bool &>>::value)
+function		float_holds	bool (const std::uint8_t, const std::uint64_t)
+function		get	__tuple_element_t<0UL, tuple<int, std::basic_string<char, std::char_traits<char>, std::allocator<char>>, double>> &(tuple<int, std::basic_string<char, std::char_traits<char>, std::allocator<char>>, double> &) noexcept
+function		get	__tuple_element_t<1UL, tuple<int, std::basic_string<char, std::char_traits<char>, std::allocator<char>>, double>> &(tuple<int, std::basic_string<char, std::char_traits<char>, std::allocator<char>>, double> &) noexcept
+function		get	__tuple_element_t<2UL, tuple<int, std::basic_string<char, std::char_traits<char>, std::allocator<char>>, double>> &(tuple<int, std::basic_string<char, std::char_traits<char>, std::allocator<char>>, double> &) noexcept
+function		get	int &(array<int, 3UL> &) noexcept
+function		get	long &(variant<long, double> &)
+function		head_size	std::size_t (const std::uint64_t)
+function		holds_alternative	bool (const variant<long, double> &) noexcept
+function		integer_value	std::expected<double, error> (const bool, const std::uint64_t)
+function		integer_value	std::expected<float, error> (const bool, const std::uint64_t)
+function		integer_value	std::expected<int, error> (const bool, const std::uint64_t)
+function		integer_value	std::expected<long, error> (const bool, const std::uint64_t)
+function		integer_value	std::expected<short, error> (const bool, const std::uint64_t)
+function		integer_value	std::expected<unsigned char, error> (const bool, const std::uint64_t)
+function		is_bignum	bool (const major_type, const std::uint64_t)
+function		is_boolean	bool (const head &)
+function		is_floating_point	bool (const major_type, const std::uint8_t)
+function		is_null	bool (const head &)
+function		is_self_described_cbor_tag	bool (const std::uint64_t)
+function		is_simple_value	bool (const head &)
+function		magnitude_value	unsigned __int128 (const std::span<const char>)
+function		magnitude_without_leading_zeros	std::span<const char> (const std::span<const char>)
+function		make_shared	shared_ptr<_NonArray<cbor::structs<unit::every_form>::owner_of_targets>> (std::shared_ptr<const void> &&, std::vector<std::shared_ptr<void>> &&)
+function		make_shared	shared_ptr<_NonArray<cbor::structs<unit::ring>::block_of_value>> (std::shared_ptr<const void> &&, std::vector<std::shared_ptr<void>> &&, unit::ring &&)
+function		make_shared	shared_ptr<_NonArray<unit::inner>> ()
+function		make_shared	shared_ptr<_NonArray<unit::ring>> ()
+function		make_unique	__detail::__unique_ptr_t<unit::inner> ()
+function		max	unsigned char () noexcept
+function		min	const unsigned long &(const unsigned long &, const unsigned long &)
+function		move	typename std::remove_reference<cbor::detail::cursor &>::type &&(cbor::detail::cursor &) noexcept
+function		move	typename std::remove_reference<float &>::type &&(float &) noexcept
+function		move	typename std::remove_reference<int &>::type &&(int &) noexcept
+function		move	typename std::remove_reference<short &>::type &&(short &) noexcept
+function		move	typename std::remove_reference<std::basic_string<char, std::char_traits<char>, std::allocator<char>> &>::type &&(std::basic_string<char> &) noexcept
+function		move	typename std::remove_reference<std::shared_ptr<unit::inner> &>::type &&(std::shared_ptr<unit::inner> &) noexcept
+function		move	typename std::remove_reference<std::unique_ptr<unit::inner, std::default_delete<unit::inner>> &>::type &&(std::unique_ptr<unit::inner> &) noexcept
+function		move	typename std::remove_reference<unit::inner &>::type &&(unit::inner &) noexcept
+function		move	typename std::remove_reference<unit::tree &>::type &&(unit::tree &) noexcept
+function		move	typename std::remove_reference<unsigned char &>::type &&(unsigned char &) noexcept
+function		operator()	bool (const int &, const int &) const
+function		operator()	bool (const std::array<cbor::rfc9581::map_key, 6> &, const cbor::rfc9581::map_key &, std::identity) const
+function		operator()	char *(char (&)[8]) const noexcept(_S_noexcept<char (&)[8]>())
+function		operator()	char *(char *, char *, const char &) const
+function		operator()	copy_result<borrowed_iterator_t<std::basic_string_view<char, std::char_traits<char>>>, char *> (std::basic_string_view<char> &&, char *) const
+function		operator*	cbor::rfc9581::map_key &() & noexcept
+function		operator*	const cbor::detail::heads::head &() const & noexcept
+function		operator*	const cbor::detail::value_sharing::index &() const & noexcept
+function		operator*	const cbor::rfc9581::timescale &() const & noexcept
+function		operator*	const std::chrono::duration<long, std::ratio<1, 1000000000>> &() const & noexcept
+function		operator*	const std::chrono::duration<long, std::ratio<1, 1000>> &() const & noexcept
+function		operator*	const std::chrono::duration<long> &() const & noexcept
+function		operator*	const std::chrono::time_zone *const &() const & noexcept
+function		operator*	const std::optional<cbor::rfc9581::map_key> &() const & noexcept
+function		operator*	double &() & noexcept
+function		operator*	element_type &() const noexcept
+function		operator*	float &() & noexcept
+function		operator*	int &() & noexcept
+function		operator*	long &() & noexcept
+function		operator*	reference () const noexcept
+function		operator*	short &() & noexcept
+function		operator*	std::chrono::duration<long, std::ratio<1, 1000>> &() & noexcept
+function		operator*	std::chrono::duration<long> &() & noexcept
+function		operator*	std::variant<long, double> &() & noexcept
+function		operator*	typename add_lvalue_reference<element_type>::type () const noexcept(noexcept(*std::declval<pointer>()))
+function		operator*	unit::every_form &() & noexcept
+function		operator*	unsigned char &() & noexcept
+function		operator+	typename common_type<duration<long, std::ratio<1, 1>>, duration<long, std::ratio<1, 1>>>::type (const duration<long, std::ratio<1, 1>> &, const duration<long, std::ratio<1, 1>> &)
+function		operator++	_Self &() noexcept
+function		operator++	__normal_iterator<float *, std::vector<float>> &() noexcept
+function		operator++	__normal_iterator<unsigned char *, std::vector<unsigned char>> &() noexcept
+function		operator-	duration<typename common_type<rep>::type, period> () const
+function		operator->	const cbor::detail::heads::head *() const noexcept
+function		operator->	element_type *() const noexcept
+function		operator->	pointer () const noexcept
+function		operator->	std::pair<unsigned long, cbor::rfc9581::map_key> *() noexcept
+function		operator=	basic_string_view<char> &(const basic_string_view<char> &) noexcept
+function		operator=	duration<long, std::ratio<1, 1000000000>> &(const duration<long, std::ratio<1, 1000000000>> &) noexcept
+function		operator=	expected<double, cbor::error> &(double &&)
+function		operator=	expected<double, cbor::error> &(expected<double, cbor::error> &&) noexcept(__and_v<is_nothrow_move_constructible<double>, is_nothrow_move_constructible<cbor::error>, is_nothrow_move_assignable<double>, is_nothrow_move_assignable<cbor::error>>)
+function		operator=	expected<float, cbor::error> &(expected<float, cbor::error> &&) noexcept(__and_v<is_nothrow_move_constructible<float>, is_nothrow_move_constructible<cbor::error>, is_nothrow_move_assignable<float>, is_nothrow_move_assignable<cbor::error>>)
+function		operator=	expected<float, cbor::error> &(float &&)
+function		operator=	expected<int, cbor::error> &(expected<int, cbor::error> &&) noexcept(__and_v<is_nothrow_move_constructible<int>, is_nothrow_move_constructible<cbor::error>, is_nothrow_move_assignable<int>, is_nothrow_move_assignable<cbor::error>>)
+function		operator=	expected<long, cbor::error> &(expected<long, cbor::error> &&) noexcept(__and_v<is_nothrow_move_constructible<long>, is_nothrow_move_constructible<cbor::error>, is_nothrow_move_assignable<long>, is_nothrow_move_assignable<cbor::error>>)
+function		operator=	expected<short, cbor::error> &(expected<short, cbor::error> &&) noexcept(__and_v<is_nothrow_move_constructible<short>, is_nothrow_move_constructible<cbor::error>, is_nothrow_move_assignable<short>, is_nothrow_move_assignable<cbor::error>>)
+function		operator=	expected<std::chrono::duration<long, std::ratio<1, 1000>>, cbor::error> &(expected<std::chrono::duration<long, std::ratio<1, 1000>>, cbor::error> &&) noexcept(__and_v<is_nothrow_move_constructible<std::chrono::duration<long, std::ratio<1, 1000>>>, is_nothrow_move_constructible<cbor::error>, is_nothrow_move_assignable<std::chrono::duration<long, std::ratio<1, 1000>>>, is_nothrow_move_assignable<cbor::error>>)
+function		operator=	expected<std::chrono::duration<long>, cbor::error> &(expected<std::chrono::duration<long>, cbor::error> &&) noexcept(__and_v<is_nothrow_move_constructible<std::chrono::duration<long, std::ratio<1, 1>>>, is_nothrow_move_constructible<cbor::error>, is_nothrow_move_assignable<std::chrono::duration<long, std::ratio<1, 1>>>, is_nothrow_move_assignable<cbor::error>>)
+function		operator=	expected<unsigned char, cbor::error> &(expected<unsigned char, cbor::error> &&) noexcept(__and_v<is_nothrow_move_constructible<unsigned char>, is_nothrow_move_constructible<cbor::error>, is_nothrow_move_assignable<unsigned char>, is_nothrow_move_assignable<cbor::error>>)
+function		operator=	head &(const head &) noexcept
+function		operator=	optional<cbor::rfc9581::map_key> &(const optional<cbor::rfc9581::map_key> &) noexcept
+function		operator=	optional<cbor::rfc9581::timescale> &(optional<cbor::rfc9581::timescale> &&) noexcept
+function		operator=	optional<std::basic_string_view<char>> &(std::basic_string_view<char> &&) noexcept(__and_v<is_nothrow_constructible<std::basic_string_view<char, std::char_traits<char>>, std::basic_string_view<char, std::char_traits<char>>>, is_nothrow_assignable<std::basic_string_view<char, std::char_traits<char>> &, std::basic_string_view<char, std::char_traits<char>>>>)
+function		operator=	optional<std::pair<unsigned long, cbor::rfc9581::map_key>> &(std::pair<unsigned long, cbor::rfc9581::map_key> &&) noexcept(__and_v<is_nothrow_constructible<std::pair<unsigned long, cbor::rfc9581::map_key>, std::pair<unsigned long, cbor::rfc9581::map_key>>, is_nothrow_assignable<std::pair<unsigned long, cbor::rfc9581::map_key> &, std::pair<unsigned long, cbor::rfc9581::map_key>>>)
+function		operator=	optional<std::variant<long, double>> &(double &&) noexcept(__and_v<is_nothrow_constructible<std::variant<long, double>, double>, is_nothrow_assignable<std::variant<long, double> &, double>>)
+function		operator=	optional<std::variant<long, double>> &(long &) noexcept(__and_v<is_nothrow_constructible<std::variant<long, double>, long &>, is_nothrow_assignable<std::variant<long, double> &, long &>>)
+function		operator=	shared_ptr<unit::inner> &(shared_ptr<unit::inner> &&) noexcept
+function		operator=	span<const std::byte> &(const span<const std::byte> &) noexcept
+function		operator=	time_point<std::chrono::gps_clock, std::chrono::duration<long, std::ratio<1, 1000>>> &(time_point<std::chrono::gps_clock, std::chrono::duration<long, std::ratio<1, 1000>>> &&) noexcept
+function		operator=	time_point<std::chrono::system_clock, std::chrono::duration<long, std::ratio<1, 1000>>> &(const time_point<std::chrono::system_clock, std::chrono::duration<long, std::ratio<1, 1000>>> &) noexcept
+function		operator=	time_point<std::chrono::system_clock, std::chrono::duration<long, std::ratio<1, 1000>>> &(time_point<std::chrono::system_clock, std::chrono::duration<long, std::ratio<1, 1000>>> &&) noexcept
+function		operator=	time_point<std::chrono::system_clock, std::chrono::duration<long>> &(const time_point<std::chrono::system_clock, std::chrono::duration<long>> &) noexcept
+function		operator=	time_point<std::chrono::system_clock, std::chrono::duration<long>> &(time_point<std::chrono::system_clock, std::chrono::duration<long>> &&) noexcept
+function		operator=	time_point<std::chrono::tai_clock, std::chrono::duration<long, std::ratio<1, 1000>>> &(time_point<std::chrono::tai_clock, std::chrono::duration<long, std::ratio<1, 1000>>> &&) noexcept
+function		operator=	time_point<std::chrono::utc_clock, std::chrono::duration<long, std::ratio<1, 1000>>> &(time_point<std::chrono::utc_clock, std::chrono::duration<long, std::ratio<1, 1000>>> &&) noexcept
+function		operator=	time_point<std::filesystem::__file_clock, std::chrono::duration<long>> &(time_point<std::filesystem::__file_clock, std::chrono::duration<long>> &&) noexcept
+function		operator=	unique_ptr<unit::inner> &(nullptr_t) noexcept
+function		operator=	unique_ptr<unit::inner> &(unique_ptr<unit::inner> &&) noexcept
+function		operator=	year_month_day &(const year_month_day &) noexcept
+function		operator=	year_month_day &(year_month_day &&) noexcept
+function		operator=	zoned_time<std::chrono::duration<long>> &(const zoned_time<std::chrono::duration<long>> &) noexcept
+function		operator==	auto (const optional<cbor::rfc9581::map_key> &, const cbor::rfc9581::map_key &) -> __optional_eq_t<cbor::rfc9581::map_key, cbor::rfc9581::map_key>
+function		operator==	bool (basic_string_view<char, std::char_traits<char>>, type_identity_t<basic_string_view<char, std::char_traits<char>>>) noexcept
+function		operator==	bool (const _Rb_tree_iterator<std::pair<const int, std::basic_string<char>>> &, const _Rb_tree_iterator<std::pair<const int, std::basic_string<char>>> &) noexcept
+function		operator==	bool (const _Self &, const _Self &) noexcept
+function		operator==	bool (const __normal_iterator<float *, std::vector<float>> &, const __normal_iterator<float *, std::vector<float>> &) noexcept(noexcept(__lhs.base() == __rhs.base()))
+function		operator==	bool (const __normal_iterator<unsigned char *, std::vector<unsigned char>> &, const __normal_iterator<unsigned char *, std::vector<unsigned char>> &) noexcept(noexcept(__lhs.base() == __rhs.base()))
+function		operator>>	__stream_type &(__stream_type &, _Parse<std::chrono::time_point<std::chrono::system_clock, std::chrono::duration<long, std::ratio<1, 1000>>>, char> &&)
+function		operator>>	__stream_type &(__stream_type &, _Parse<std::chrono::time_point<std::chrono::system_clock, std::chrono::duration<long>>, char> &&)
+function		operator>>	__stream_type &(__stream_type &, _Parse<std::chrono::year_month_day, char> &&)
+function		parse	__detail::_Parse<std::chrono::time_point<std::chrono::system_clock, std::chrono::duration<long, std::ratio<1, 1000>>>, char> (const char *, std::chrono::time_point<std::chrono::system_clock, std::chrono::duration<long, std::ratio<1, 1000>>> &)
+function		parse	__detail::_Parse<std::chrono::time_point<std::chrono::system_clock, std::chrono::duration<long, std::ratio<1, 1>>>, char> (const char *, std::chrono::time_point<std::chrono::system_clock, std::chrono::duration<long>> &)
+function		parse	__detail::_Parse<std::chrono::year_month_day, char> (const char *, std::chrono::year_month_day &)
+function		tag_number_of	std::optional<std::uint64_t> ()
+function		tag_refused_by_value_types	bool (const std::uint64_t)
+function		throw_logic_error_if	void (const bool, const char *const)
+function		throw_logic_error_if_empty	void (const std::shared_ptr<const void> &, const char *const)
+function		to_underlying	underlying_type_t<cbor::detail::value_sharing::index> (cbor::detail::value_sharing::index) noexcept
+function		to_underlying	underlying_type_t<cbor::simple_value> (cbor::simple_value) noexcept
+function		visit	__detail::__variant::__visit_result_t<(lambda at include/cbor/structs.hpp:1309:35), std::variant<long, double> &> ((lambda at include/cbor/structs.hpp:1309:35) &&, std::variant<long, double> &)
+member	const std::__shared_ptr<unit::inner>	get	
+member	const std::__shared_ptr<unit::ring>	get	
+member	const std::any	has_value	
+member	const std::array<const char *, 1UL>	begin	
+member	const std::array<const char *, 1UL>	end	
+member	const std::array<const char *, 6UL>	begin	
+member	const std::array<const char *, 6UL>	end	
+member	const std::array<int, 3>	size	
+member	const std::basic_ios<char>	fail	
+member	const std::basic_string<char>	size	
+member	const std::bitset<2>	test	std::size_t
+member	const std::bitset<2>	test	unsigned long
+member	const std::bitset<39>	test	std::size_t
+member	const std::bitset<39>	test	unsigned long
+member	const std::chrono::time_point<std::chrono::system_clock, std::chrono::duration<long, std::ratio<1, 1000>>>	time_since_epoch	
+member	const std::chrono::time_point<std::chrono::system_clock, std::chrono::duration<long>>	time_since_epoch	
+member	const std::chrono::time_point<std::chrono::tai_clock, std::chrono::duration<long, std::ratio<1, 1000>>>	time_since_epoch	
+member	const std::chrono::time_point<std::chrono::utc_clock, std::chrono::duration<long, std::ratio<1, 1000>>>	time_since_epoch	
+member	const std::chrono::time_point<std::filesystem::__file_clock, std::chrono::duration<long>>	time_since_epoch	
+member	const std::chrono::year_month_day	ok	
+member	const std::expected<const std::chrono::time_zone *, error>	error	
+member	const std::expected<const std::chrono::time_zone *, error>	operator bool	
+member	const std::expected<double, cbor::error>	operator bool	
+member	const std::expected<float, cbor::error>	operator bool	
+member	const std::expected<index, error>	error	
+member	const std::expected<index, error>	operator bool	
+member	const std::expected<int, cbor::error>	operator bool	
+member	const std::expected<long, cbor::error>	operator bool	
+member	const std::expected<rfc9581::timescale, error>	error	
+member	const std::expected<rfc9581::timescale, error>	operator bool	
+member	const std::expected<short, cbor::error>	operator bool	
+member	const std::expected<std::chrono::duration<long, std::ratio<1, 1000000000>>, cbor::error>	error	
+member	const std::expected<std::chrono::duration<long, std::ratio<1, 1000000000>>, cbor::error>	operator bool	
+member	const std::expected<std::chrono::duration<long, std::ratio<1, 1000>>, cbor::error>	error	
+member	const std::expected<std::chrono::duration<long, std::ratio<1, 1000>>, cbor::error>	operator bool	
+member	const std::expected<std::chrono::duration<long, std::ratio<1, 1000>>, error>	error	
+member	const std::expected<std::chrono::duration<long, std::ratio<1, 1000>>, error>	operator bool	
+member	const std::expected<std::chrono::duration<long, std::ratio<1, 1>>, error>	error	
+member	const std::expected<std::chrono::duration<long, std::ratio<1, 1>>, error>	operator bool	
+member	const std::expected<std::chrono::duration<long>, cbor::error>	error	
+member	const std::expected<std::chrono::duration<long>, cbor::error>	operator bool	
+member	const std::expected<std::optional<rfc9581::map_key>, error>	error	
+member	const std::expected<std::optional<rfc9581::map_key>, error>	operator bool	
+member	const std::expected<unit::every_form, cbor::error>	operator bool	
+member	const std::expected<unsigned char, cbor::error>	operator bool	
+member	const std::expected<void, cbor::error>	has_value	
+member	const std::expected<void, cbor::error>	operator bool	
+member	const std::expected<void, error>	error	
+member	const std::expected<void, error>	operator bool	
+member	const std::list<std::basic_string<char>>	size	
+member	const std::multimap<int, std::basic_string<char>>	key_comp	
+member	const std::optional<cbor::rfc9581::map_key>	operator bool	
+member	const std::optional<cbor::rfc9581::timescale>	has_value	
+member	const std::optional<cbor::rfc9581::timescale>	value_or	cbor::rfc9581::timescale
+member	const std::optional<head>	operator bool	
+member	const std::optional<std::basic_string_view<char>>	has_value	
+member	const std::optional<std::basic_string_view<char>>	value_or	const std::string_view
+member	const std::optional<std::pair<unsigned long, cbor::rfc9581::map_key>>	has_value	
+member	const std::optional<std::pair<unsigned long, cbor::rfc9581::map_key>>	operator bool	
+member	const std::optional<std::uint64_t>	has_value	
+member	const std::optional<std::variant<long, double>>	has_value	
+member	const std::optional<std::variant<long, double>>	operator bool	
+member	const std::span<const char>	size	
 member	const std::string_view	size	
+member	const std::vector<cbor::detail::basic_generic<false>::mark>	size	
+member	const std::vector<unit::inner>	size	
+member	const std::vector<unit::tree>	size	
+member	kept_objects	push_back	value_type
+member	std::array<int, 3>	begin	
+member	std::array<int, 3>	end	
+member	std::basic_istream<char>	peek	
+member	std::basic_string<char>	assign	const std::string_view
+member	std::bitset<count>	set	std::size_t, bool
+member	std::bitset<count>	set	unsigned long, bool
+member	std::deque<short>	begin	
+member	std::deque<short>	clear	
+member	std::deque<short>	emplace_back	
+member	std::deque<short>	end	
+member	std::deque<short>	insert	const_iterator, typename std::remove_reference<short &>::type
+member	std::deque<short>	resize	std::size_t
+member	std::expected<D, error>	error	
+member	std::expected<double, error>	error	
+member	std::expected<float, error>	error	
+member	std::expected<int, error>	error	
+member	std::expected<long, error>	error	
+member	std::expected<short, error>	error	
+member	std::expected<std::chrono::duration<long, std::ratio<1, 1000>>, error>	and_then	(lambda at include/cbor/structs.hpp:1353:23)
+member	std::expected<std::chrono::duration<long, std::ratio<1, 1000>>, error>	and_then	(lambda at include/cbor/structs.hpp:1371:58)
+member	std::expected<std::chrono::duration<long, std::ratio<1, 1000>>, error>	and_then	(lambda at include/cbor/structs.hpp:1383:73)
+member	std::expected<std::chrono::duration<long, std::ratio<1, 1000>>, error>	error	
+member	std::expected<std::chrono::duration<long, std::ratio<1, 1>>, error>	and_then	(lambda at include/cbor/structs.hpp:1353:23)
+member	std::expected<std::int64_t, error>	and_then	(lambda at include/cbor/structs.hpp:1406:13)
+member	std::expected<unit::every_form, error>	error	
+member	std::expected<unsigned char, error>	error	
 member	std::expected<void, error>	error_or	error
+member	std::list<std::basic_string<char>>	clear	
+member	std::list<std::basic_string<char>>	emplace_back	
+member	std::list<std::basic_string<char>>	end	
+member	std::list<std::basic_string<char>>	insert	const_iterator, typename std::remove_reference<std::basic_string<char, std::char_traits<char>, std::allocator<char>> &>::type
+member	std::map<std::basic_string<char>, short>	clear	
+member	std::map<std::basic_string<char>, short>	try_emplace	typename std::remove_reference<std::basic_string<char, std::char_traits<char>, std::allocator<char>> &>::type, typename std::remove_reference<short &>::type
+member	std::multimap<int, std::basic_string<char>>	clear	
+member	std::multimap<int, std::basic_string<char>>	emplace_hint	const_iterator, int, typename std::remove_reference<std::basic_string<char, std::char_traits<char>, std::allocator<char>> &>::type
+member	std::multimap<int, std::basic_string<char>>	end	
+member	std::multimap<int, std::basic_string<char>>	lower_bound	const key_type
+member	std::optional<rfc9581::map_key>	reset	
+member	std::optional<std::basic_string<char>>	emplace	
+member	std::optional<std::basic_string<char>>	reset	
+member	std::set<int>	clear	
+member	std::set<int>	insert	typename std::remove_reference<int &>::type
+member	std::unordered_map<std::basic_string<char>, int>	clear	
+member	std::unordered_map<std::basic_string<char>, int>	try_emplace	typename std::remove_reference<std::basic_string<char, std::char_traits<char>, std::allocator<char>> &>::type, typename std::remove_reference<int &>::type
+member	std::variant<unsigned char, __int128, std::basic_string<char>, double>	emplace	
+member	std::variant<unsigned char, __int128, std::basic_string<char>, double>	emplace	A
+member	std::vector<float>	begin	
+member	std::vector<float>	clear	
+member	std::vector<float>	emplace_back	
+member	std::vector<float>	end	
+member	std::vector<float>	insert	const_iterator, typename std::remove_reference<float &>::type
+member	std::vector<float>	reserve	std::size_t
+member	std::vector<float>	resize	std::size_t
+member	std::vector<mark>	at	std::size_t
+member	std::vector<mark>	at	underlying_type_t<cbor::detail::value_sharing::index>
+member	std::vector<mark>	push_back	value_type
+member	std::vector<unit::inner>	clear	
+member	std::vector<unit::inner>	emplace_back	
+member	std::vector<unit::inner>	end	
+member	std::vector<unit::inner>	insert	const_iterator, typename std::remove_reference<unit::inner &>::type
+member	std::vector<unit::inner>	reserve	std::size_t
+member	std::vector<unit::tree>	clear	
+member	std::vector<unit::tree>	emplace_back	
+member	std::vector<unit::tree>	end	
+member	std::vector<unit::tree>	insert	const_iterator, typename std::remove_reference<unit::tree &>::type
+member	std::vector<unit::tree>	reserve	std::size_t
+member	std::vector<unsigned char>	begin	
+member	std::vector<unsigned char>	clear	
+member	std::vector<unsigned char>	emplace_back	
+member	std::vector<unsigned char>	end	
+member	std::vector<unsigned char>	insert	const_iterator, typename std::remove_reference<unsigned char &>::type
+member	std::vector<unsigned char>	reserve	std::size_t
+member	std::vector<unsigned char>	resize	std::size_t
+# structs.hpp, outside the read path: the type traits, encode, encode_cycles and to_edn. This code is not ported.
+# The unit makes no instance of it, so most of its entries are names that depend on a template parameter. An
+# entry goes when the write path is ported.
+cast	const std::ranges::range_value_t<U>		const auto
+cast	mark		mark
+cast	std::int64_t		const U
+cast	std::size_t		std::size_t
+cast	std::span<const char>		const std::string_view
+cast	std::uint64_t		const U
+cast	std::uint64_t		std::uint64_t
+cast	uint128		const U
+construct	detail::edn_text		void () noexcept
+construct	map_key		void (const map_key &) noexcept
+construct	nullopt_t		void (const nullopt_t &) noexcept
+construct	result<owning<unit::ring>>		void (std::expected<cbor::owning<unit::ring>, cbor::error> &&)
+construct	result<ref<unit::every_form>>		void (std::expected<cbor::ref<unit::every_form>, cbor::error> &&)
+construct	std::any		void (any &&) noexcept
+construct	std::basic_string<char>		void () noexcept(is_nothrow_default_constructible<std::allocator<char>>::value)
+construct	std::chrono::file_time<std::chrono::seconds>		void ()
+construct	std::chrono::gps_time<std::chrono::milliseconds>		void ()
+construct	std::chrono::nanoseconds		void () noexcept
+construct	std::chrono::sys_seconds		void ()
+construct	std::chrono::sys_time<std::chrono::milliseconds>		void ()
+construct	std::chrono::tai_time<std::chrono::milliseconds>		void ()
+construct	std::chrono::utc_time<std::chrono::milliseconds>		void ()
+construct	std::chrono::zoned_time<std::chrono::seconds>		void ()
+construct	std::deque<std::int16_t>		void () noexcept(false)
+construct	std::expected<std::size_t, error>		void (const unsigned long &&) noexcept(is_nothrow_constructible_v<unsigned long, const unsigned long>)
+construct	std::expected<std::size_t, error>		void (expected<unsigned long, cbor::error> &&) noexcept
+construct	std::expected<std::size_t, error>		void (unsigned long &) noexcept(is_nothrow_constructible_v<unsigned long, unsigned long &>)
+construct	std::expected<std::string, error>		void (std::basic_string<char> &&) noexcept(is_nothrow_constructible_v<std::basic_string<char>, std::basic_string<char>>)
+construct	std::expected<std::string, error>		void (unexpected<cbor::error> &&) noexcept(is_nothrow_constructible_v<cbor::error, cbor::error>)
+construct	std::list<std::string>		void () noexcept
+construct	std::map<std::string, std::int16_t>		void () noexcept
+construct	std::multimap<std::int32_t, std::string>		void () noexcept
+construct	std::optional<std::string>		void () noexcept
+construct	std::optional<std::string_view>		void (nullopt_t) noexcept
+construct	std::set<std::int32_t>		void () noexcept
+construct	std::shared_ptr<const std::basic_string<char, std::char_traits<char>, std::allocator<char>>>		void (shared_ptr<const std::basic_string<char>> &&) noexcept
+construct	std::shared_ptr<const void>		void (shared_ptr<const std::basic_string<char, std::char_traits<char>, std::allocator<char>>> &&) noexcept
+construct	std::shared_ptr<const void>		void (shared_ptr<const void> &&) noexcept
+construct	std::shared_ptr<inner>		void () noexcept
+construct	std::span<char>		void (const span<char> &) noexcept
+construct	std::span<const char>		void (const array<char, 16UL> &) noexcept
+construct	std::span<const std::byte>		void () noexcept
+construct	std::string		void () noexcept(is_nothrow_default_constructible<std::allocator<char>>::value)
+construct	std::string_view		void (const std::span<const char> &) noexcept(noexcept(ranges::size(__r)) && noexcept(ranges::data(__r)))
+construct	std::tuple<std::int32_t, std::string, double>		void () noexcept(is_nothrow_default_constructible_v<int> && is_nothrow_default_constructible_v<std::basic_string<char>> && is_nothrow_default_constructible_v<double>)
+construct	std::unique_ptr<inner>		void () noexcept
+construct	std::unordered_map<std::string, std::int32_t>		void () noexcept
+construct	std::variant<std::uint8_t, cbor::int128, std::string, double>		void () noexcept
+construct	std::vector<float>		void () noexcept
+construct	std::vector<inner>		void () noexcept
+construct	std::vector<std::uint8_t>		void () noexcept
+construct	std::vector<tree>		void () noexcept
+dependent		E	
+dependent		T	
+dependent		addressof	
+dependent		any_reached	
+dependent		append	
+dependent		append_message	
+dependent		apply	
+dependent		byte_container	
+dependent		bytes	
+dependent		bytes_sink<std::span<char>>	
+dependent		bytes_sink<std::string>	
+dependent		check_default_constructible	
+dependent		check_epoch_seconds	
+dependent		class_id	
+dependent		contains	
+dependent		content	
+dependent		copy_views_into_zone	
+dependent		count	
+dependent		cycle_marks<T>	
+dependent		declval	
+dependent		decode	
+dependent		decode_cycles	
+dependent		describe_members<U>::value	
+dependent		describe_members<V>::value	
+dependent		description_valid	
+dependent		done	
+dependent		duration_of	
+dependent		edn_of	
+dependent		edn_out	
+dependent		encode_cycles_into	
+dependent		encode_cycles_to_string	
+dependent		encode_float	
+dependent		encode_into	
+dependent		encode_to_string	
+dependent		erase	
+dependent		extended_time_entries	
+dependent		extended_time_of	
+dependent		extended_time_parts<U>	
+dependent		extended_time_tag	
+dependent		failure	
+dependent		find	
+dependent		first	
+dependent		forward	
+dependent		fraction_key_of_period	
+dependent		front	
+dependent		get	
+dependent		get_allocator	
+dependent		get_name	
+dependent		get_sys_time	
+dependent		get_time_zone	
+dependent		grow	
+dependent		holds_pointer	
+dependent		identity_of	
+dependent		index	
+dependent		inner	
+dependent		insert	
+dependent		is_aggregate_v	
+dependent		is_arithmetic_v	
+dependent		is_basic_string	
+dependent		is_bounded_array_v	
+dependent		is_char_pointer	
+dependent		is_class_v	
+dependent		is_clock_time	
+dependent		is_default_constructible_v	
+dependent		is_duration	
+dependent		is_extended_time	
+dependent		is_file_time	
+dependent		is_gps_time	
+dependent		is_map	
+dependent		is_object_pointer	
+dependent		is_object_v	
+dependent		is_pointer_v	
+dependent		is_same_v	
+dependent		is_set	
+dependent		is_signed_v	
+dependent		is_smart_pointer	
+dependent		is_std_array	
+dependent		is_std_deque	
+dependent		is_std_pair	
+dependent		is_std_tuple	
+dependent		is_std_variant	
+dependent		is_std_vector	
+dependent		is_string_view	
+dependent		is_sys_time	
+dependent		is_tagged_item	
+dependent		is_tai_time	
+dependent		is_target_v	
+dependent		is_typed_array	
+dependent		is_typed_array_element	
+dependent		is_typed_array_integer	
+dependent		is_utc_time	
+dependent		is_whole_seconds	
+dependent		is_zoned_time	
+dependent		key_comp	
+dependent		key_eq	
+dependent		key_groups	
+dependent		key_of	
+dependent		key_order	
+dependent		keys_sorted	
+dependent		make_element	
+dependent		make_obj_using_allocator	
+dependent		map_key	
+dependent		marked	
+dependent		marking_sink<bytes_sink<std::span<char>>, cycle_marks<T>>	
+dependent		marking_sink<bytes_sink<std::string>, cycle_marks<T>>	
+dependent		marks	
+dependent		marks_of	
+dependent		max_size	
+dependent		member_present	
+dependent		members_count	
+dependent		message_of	
+dependent		name	
+dependent		null_sink<back_edge_search<T>>	
+dependent		objects	
+dependent		on_path	
+dependent		open	
+dependent		operator()	
+dependent		preferred_float_info	
+dependent		put_bytes	
+dependent		put_head	
+dependent		put_simple	
+dependent		put_typed_array_element	
+dependent		rank_v	
+dependent		result<owning<T>>	
+dependent		result<ref<T>>	
+dependent		result<std::size_t>	
+dependent		result<std::string>	
+dependent		room	
+dependent		save	
+dependent		standard_tag_accepted	
+dependent		std::array<map_key, count>	
+dependent		std::chrono::sys_days	
+dependent		std::make_index_sequence<detail::pfr::members_count<T>	
+dependent		std::make_index_sequence<detail::pfr::tuple_size_v<V>>	
+dependent		std::make_index_sequence<order.size	
+dependent		std::make_index_sequence<std::tuple_size_v<V>>	
+dependent		std::make_index_sequence<std::variant_size_v<V>>	
+dependent		std::remove_reference_t<decltype	
+dependent		std::shared_ptr<void const>	
+dependent		std::size_t	
+dependent		std::span<char const>	
+dependent		std::span<char, sizeof	
+dependent		std::span<char>	
+dependent		std::string_view	
+dependent		struct_writable	
+dependent		tag_of_standard_type	
+dependent		tag_valid	
+dependent		targets	
+dependent		text	
+dependent		tracked	
+dependent		tracked_in	
+dependent		tuple_size_v	
+dependent		typed_array_tag	
+dependent		uses_allocator_aggregate	
+dependent		write_elements	
+dependent		write_extended_time	
+dependent		write_generic	
+dependent		write_head	
+dependent		write_member	
+dependent		write_payload	
+dependent		write_reference	
+dependent		write_tag_content	
+dependent		write_tracked	
+dependent		write_typed_array_element	
+dependent		write_value	
+dependent		written_part	
+function		argument_size	std::size_t (const std::uint8_t)
+function		as_writable_bytes	span<byte, 18446744073709551615UL == dynamic_extent ? dynamic_extent : 18446744073709551615UL * sizeof(char)> (span<char, 18446744073709551615UL>) noexcept
+function		big_endian	std::array<char, sizeof(uint128)> (const uint128)
+function		chars_of	std::string_view (const std::basic_string<char> &) noexcept
+function		chars_of	std::string_view (const std::basic_string_view<char> &) noexcept
+function		countl_zero	int (unsigned long) noexcept
+function		declval	auto () noexcept -> decltype(__declval<unit::inner &>(0))
+function		declval	auto () noexcept -> decltype(__declval<unit::tree &>(0))
+function		description_valid	bool ()
+function		get	__int128 &(unit::every_form &)
+function		get	bool &(unit::every_form &)
+function		get	cbor::simple_value &(unit::every_form &)
+function		get	cbor::tagged_item<99, std::basic_string<char>> &(unit::every_form &)
+function		get	char &(unit::every_form &)[8]
+function		get	double &(unit::every_form &)
+function		get	float &(unit::every_form &)
+function		get	int &(unit::inner &)
+function		get	int &(unit::ring &)
+function		get	int &(unit::tree &)
+function		get	long &(unit::every_form &)
+function		get	std::array<int, 3> &(unit::every_form &)
+function		get	std::basic_string<char> &(unit::every_form &)
+function		get	std::basic_string<char> &(unit::inner &)
+function		get	std::basic_string_view<char> &(unit::every_form &)
+function		get	std::chrono::duration<long, std::ratio<1, 1000000000>> &(unit::every_form &)
+function		get	std::chrono::time_point<std::chrono::gps_clock, std::chrono::duration<long, std::ratio<1, 1000>>> &(unit::every_form &)
+function		get	std::chrono::time_point<std::chrono::system_clock, std::chrono::duration<long, std::ratio<1, 1000>>> &(unit::every_form &)
+function		get	std::chrono::time_point<std::chrono::system_clock, std::chrono::duration<long>> &(unit::every_form &)
+function		get	std::chrono::time_point<std::chrono::tai_clock, std::chrono::duration<long, std::ratio<1, 1000>>> &(unit::every_form &)
+function		get	std::chrono::time_point<std::chrono::utc_clock, std::chrono::duration<long, std::ratio<1, 1000>>> &(unit::every_form &)
+function		get	std::chrono::time_point<std::filesystem::__file_clock, std::chrono::duration<long>> &(unit::every_form &)
+function		get	std::chrono::year_month_day &(unit::every_form &)
+function		get	std::chrono::zoned_time<std::chrono::duration<long>> &(unit::every_form &)
+function		get	std::deque<short> &(unit::every_form &)
+function		get	std::list<std::basic_string<char>> &(unit::every_form &)
+function		get	std::map<std::basic_string<char>, short> &(unit::every_form &)
+function		get	std::multimap<int, std::basic_string<char>> &(unit::every_form &)
+function		get	std::nullptr_t &(unit::every_form &)
+function		get	std::optional<std::basic_string<char>> &(unit::every_form &)
+function		get	std::set<int> &(unit::every_form &)
+function		get	std::shared_ptr<unit::inner> &(unit::every_form &)
+function		get	std::span<const std::byte> &(unit::every_form &)
+function		get	std::tuple<int, std::basic_string<char>, double> &(unit::every_form &)
+function		get	std::unique_ptr<unit::inner> &(unit::every_form &)
+function		get	std::unordered_map<std::basic_string<char>, int> &(unit::every_form &)
+function		get	std::variant<unsigned char, __int128, std::basic_string<char>, double> &(unit::every_form &)
+function		get	std::vector<float> &(unit::every_form &)
+function		get	std::vector<unit::inner> &(unit::every_form &)
+function		get	std::vector<unit::tree> &(unit::tree &)
+function		get	std::vector<unsigned char> &(unit::every_form &)
+function		get	unit::inner *&(unit::every_form &)
+function		get	unit::ring *&(unit::ring &)
+function		get	unit::tree &(unit::every_form &)
+function		get	unsigned char &(unit::every_form &)
+function		grown_size	std::expected<std::size_t, error> (const std::size_t, const std::size_t, const std::size_t, const std::size_t)
+function		initial_byte	char (const major_type, const std::uint64_t)
+function		key_encoding_of	std::tuple<char, unsigned long, std::basic_string_view<char>> (const map_key)
+function		make_element	unit::inner (const std::allocator<unit::inner> &, unit::inner &&)
+function		make_element	unit::tree (const std::allocator<unit::tree> &, unit::tree &&)
+function		make_obj_using_allocator	int (const std::allocator<int> &)
+function		make_obj_using_allocator	int (const std::allocator<std::pair<const int, std::basic_string<char>>> &)
+function		make_obj_using_allocator	int (const std::allocator<std::pair<const std::basic_string<char>, int>> &)
+function		make_obj_using_allocator	short (const std::allocator<std::pair<const std::basic_string<char>, short>> &)
+function		make_obj_using_allocator	std::basic_string<char> (const std::allocator<std::pair<const int, std::basic_string<char>>> &)
+function		make_obj_using_allocator	std::basic_string<char> (const std::allocator<std::pair<const std::basic_string<char>, int>> &)
+function		make_obj_using_allocator	std::basic_string<char> (const std::allocator<std::pair<const std::basic_string<char>, short>> &)
+function		make_shared	shared_ptr<_NonArray<const std::basic_string<char, std::char_traits<char>, std::allocator<char>>>> (std::basic_string<char> &&)
+function		max	unsigned long () noexcept
+function		move	typename std::remove_reference<std::shared_ptr<const std::basic_string<char, std::char_traits<char>, std::allocator<char>>> &>::type &&(std::shared_ptr<const std::basic_string<char>> &) noexcept
+function		move	typename std::remove_reference<std::shared_ptr<const void> &>::type &&(std::shared_ptr<const void> &) noexcept
+function		move	typename std::remove_reference<unit::every_form &>::type &&(unit::every_form &) noexcept
+function		operator()	copy_result<borrowed_iterator_t<const std::span<const char, 18446744073709551615> &>, __gnu_cxx::__normal_iterator<char *, std::span<char, 18446744073709551615>::__iter_tag>> (const std::span<const char> &, __gnu_cxx::__normal_iterator<char *, std::span<char>::__iter_tag>) const
+function		operator()	copy_result<borrowed_iterator_t<const std::span<const std::byte, 18446744073709551615> &>, __gnu_cxx::__normal_iterator<std::byte *, std::span<std::byte, 18446744073709551615>::__iter_tag>> (const std::span<const std::byte> &, __gnu_cxx::__normal_iterator<std::byte *, std::span<std::byte>::__iter_tag>) const
+function		operator()	size_t (const void *) const noexcept
+function		operator*	const std::basic_string_view<char> &() const & noexcept
+function		throw_logic_error	void (const char *const)
+function		throw_logic_error_if_null	void (const std::shared_ptr<const std::basic_string<char, std::char_traits<char>, std::allocator<char>>> &, const char *const)
+function		to_array	array<remove_cv_t<const char *>, 1UL> (const char *(&&)[1]) noexcept(is_nothrow_move_constructible_v<const char *>)
+function		to_array	array<remove_cv_t<const char *>, 6UL> (const char *(&&)[6]) noexcept(is_nothrow_move_constructible_v<const char *>)
+function		to_underlying	underlying_type_t<cbor::cbor_sets::tag_number> (cbor::cbor_sets::tag_number) noexcept
+function		to_underlying	underlying_type_t<cbor::rfc8943::tag_number> (cbor::rfc8943::tag_number) noexcept
+function		to_underlying	underlying_type_t<cbor::rfc8949::simple_information> (cbor::rfc8949::simple_information) noexcept
+function		to_underlying	underlying_type_t<cbor::rfc8949::tag_number> (cbor::rfc8949::tag_number) noexcept
+function		to_underlying	underlying_type_t<cbor::rfc9581::map_key> (cbor::rfc9581::map_key) noexcept
+function		to_underlying	underlying_type_t<cbor::rfc9581::tag_number> (cbor::rfc9581::tag_number) noexcept
+function		to_underlying	underlying_type_t<cbor::rfc9581::timescale> (cbor::rfc9581::timescale) noexcept
+function		typed_array_tag	std::uint64_t ()
+function		unreachable	void ()
+function		uses_allocator_aggregate	bool ()
+function		write_head	std::size_t (const std::span<char>, const std::size_t, const major_type, const std::uint64_t)
+function		write_head	std::size_t (const std::span<char>, const std::size_t, const major_type, const std::uint8_t, const std::uint64_t)
+function		writer_error	error (const std::errc) noexcept
+member	const (lambda at include/cbor/structs.hpp:1707:29)	operator()	
+member	const std::_Vector_base<unit::inner, std::allocator<unit::inner>>	get_allocator	
+member	const std::_Vector_base<unit::tree, std::allocator<unit::tree>>	get_allocator	
+member	const std::chrono::duration<long, std::ratio<86400>>	count	
+member	const std::chrono::time_point<std::chrono::system_clock, std::chrono::duration<long, std::ratio<86400>>>	time_since_epoch	
+member	const std::map<std::basic_string<char>, short>	get_allocator	
+member	const std::multimap<int, std::basic_string<char>>	get_allocator	
+member	const std::optional<std::string_view>	has_value	
+member	const std::optional<std::string_view>	operator bool	
+member	const std::set<int>	get_allocator	
+member	const std::span<char>	begin	
+member	const std::span<char>	first	std::size_t
+member	const std::span<char>	front	
+member	const std::span<char>	subspan	std::size_t, size_t
+member	const std::span<char>	subspan	std::size_t, size_type
+member	const std::span<const char>	last	std::size_t
+member	const std::span<const std::byte>	size	
+member	const std::span<std::byte>	begin	
+member	const std::string	size	
+member	const std::unordered_map<std::basic_string<char>, int>	get_allocator	
+member	detail::edn_text	release	
+member	std::map<std::basic_string<char>, short>	insert	const typename std::map<std::basic_string<char>, short>::value_type
+member	std::multimap<int, std::basic_string<char>>	insert	const typename std::multimap<int, std::basic_string<char>>::value_type
+member	std::unordered_map<std::basic_string<char>, int>	insert	const typename std::unordered_map<std::basic_string<char>, int>::value_type
