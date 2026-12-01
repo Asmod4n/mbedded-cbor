@@ -131,6 +131,18 @@ def main():
     def use(key, here, node):
         used.setdefault(key, "%s:%s" % (here, node["line of the allow list test"]))
 
+    sources = {}
+
+    def text_of(node, here, last_token_only):
+        """The text of a node that clang gives no name: its last token, or its text up to the first bracket."""
+        text = sources.setdefault(here, open(here, encoding="utf-8").read().encode())
+        begin, end = node["range"]["begin"], node["range"]["end"]
+        begin, end = begin.get("expansionLoc", begin), end.get("expansionLoc", end)
+        if last_token_only:
+            return text[end["offset"]:end["offset"] + end["tokLen"]].decode()
+        whole = text[begin["offset"]:end["offset"] + end["tokLen"]].decode()
+        return " ".join(whole.replace("{", "(").split("(")[0].split())
+
     def of_this_tree(identifier):
         file = declared_in.get(identifier)
         return is_core(file) or is_ported(file)
@@ -164,7 +176,7 @@ def main():
                 return
             use(("cast", type_of(node), "", type_of(node["inner"][0]) if node.get("inner") else ""), here, node)
         elif kind in DEPENDENT_KINDS:
-            name = node.get("member") or node.get("name") or type_of(node)
+            name = node.get("member") or node.get("name") or text_of(node, here, kind == "UnresolvedMemberExpr")
             use(("dependent", "", name, ""), here, node)
         elif kind == "CXXConstructExpr":
             record = type_of(node).removeprefix("const ").removeprefix("cbor::").removeprefix("detail::").split("<")[0]

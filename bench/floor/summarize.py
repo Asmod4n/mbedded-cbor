@@ -30,23 +30,6 @@ ARM_IS = {
             "call that gives each head, so this arm does the same call for heads and for skip, and for heads it "
             "gives no argument out.",
     "core_again": "the same source and flags as core, built a second time: the A/A arm",
-    "form_value": "the loop of cbor::item_size, written in floor.cpp over core.hpp, which gives each head out: "
-                  "read_head returns taken<head> by value, an argument size is chosen by comparisons with a load "
-                  "of that size, the last heads go through the exact reader near the end, the kind of an error is "
-                  "in the failed cursor, every read is inlined. Each other form arm changes one of these.",
-    "form_out": "form_value with read_head_into: the head goes out through a reference and the cursor comes back",
-    "form_shift": "form_value with one load of eight bytes and a shift that is computed from the additional information",
-    "form_table": "form_value with one load of eight bytes, the shift and the size from a table of 32 entries by "
-                  "the additional information, and a select with no branch for an immediate argument",
-    "form_initial": "form_table with a table of 256 entries by the initial byte",
-    "form_padded": "form_value, but an input of at most 16 bytes is copied into a zeroed array of 24 bytes and read "
-                   "there with one wide load for each head and no call of the reader near the end",
-    "form_budget": "form_value, but a read that fails writes the kind of the error into the budget and gives a "
-                   "null cursor",
-    "form_noinline": "form_value, but read_head and the take of a string are functions that are not inlined; they "
-                     "return taken<head> and taken<bytes>, 32 bytes each, through memory",
-    "form_noinline_out": "form_noinline with the out form: read_head_into and skip are not inlined and return a "
-                         "cursor of 16 bytes in two registers",
     "hand": "the reader in floor.cpp with no check; one branch for each size of an argument, a load of that size",
     "hand_wide": "the reader in floor.cpp with no check; one load of eight bytes and a shift for an argument of each size",
     "hand_checked": "the reader of hand with the bound checks of a safe reader: bytes left before each head, each "

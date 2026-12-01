@@ -6,11 +6,6 @@
 // (FLOOR_LEVEL_THREE_BYTES), the samples of a row (FLOOR_SAMPLES) and the mode (FLOOR_MODE). The mode "check"
 // prints the count and the CRC32C of the heads that the arm read, and the result of a cut message. The mode
 // "count:<input>" runs one call of each kind of work on that message, for a count of instructions.
-// An arm of ARM_FORM is the loop of cbor::item_size, written here over the read core of the library, with one
-// open form of the core that FORM names. The forms are no part of the library: run.sh adds them with
-// forms.patch to a copy of include/ in the directory of the run, and only an arm of ARM_FORM builds with that
-// copy. The forms are: how a head comes back, how the size of an argument is chosen, how a
-// short input is read, where the kind of an error lies, and whether the reads are inlined.
 // FLOOR_HUGE_PAGES=1 asks the kernel for huge pages under the cold buffer. FLOOR_SAMPLE_BYTES sets the bytes
 // that one sample reads. The cold buffer is written by copies that double it; FLOOR_FILL=message_by_message
 // writes it one message after the other, as the runs before 2026-12-01 did.
@@ -21,12 +16,10 @@
 
 #if defined(ARM_LIBRARY)
 #include <cbor/item_size.hpp>
-#elif defined(ARM_FORM)
-#include <cbor/core.hpp>
 #elif defined(ARM_TINYCBOR)
 #include <tinycbor/cbor.h>
 #elif !defined(ARM_HAND) && !defined(ARM_HAND_CHECKED) && !defined(ARM_HAND_WIDE)
-#error "one of ARM_LIBRARY, ARM_FORM, ARM_HAND, ARM_HAND_CHECKED, ARM_HAND_WIDE, ARM_TINYCBOR names the arm"
+#error "one of ARM_LIBRARY, ARM_HAND, ARM_HAND_CHECKED, ARM_HAND_WIDE, ARM_TINYCBOR names the arm"
 #endif
 
 #include <algorithm>
@@ -374,203 +367,6 @@ item_read<no_heads> read_item<no_heads>(std::string_view const encoded)
             return {};
     } while (!cbor_value_at_end(&item));
     return {{}, static_cast<std::size_t>(std::distance(first, cbor_value_get_next_byte(&item)))};
-}
-
-constexpr bool checked = true;
-constexpr bool gives_heads = true;
-
-#elif defined(ARM_FORM)
-
-using cbor::detail::budget;
-using cbor::detail::cursor;
-using cbor::detail::head;
-using cbor::detail::pending;
-using cbor::detail::taken;
-
-[[gnu::noinline]] taken<head> read_head_not_inlined(cursor c) noexcept
-{
-    return cbor::detail::read_head(std::move(c));
-}
-
-[[gnu::noinline]] taken<cbor::detail::bytes> take_not_inlined(cursor c, std::uint64_t const size) noexcept
-{
-    return std::move(c).take(size);
-}
-
-[[gnu::noinline]] cursor read_head_not_inlined_into(cursor c, head &out) noexcept
-{
-    return cbor::detail::read_head_into(std::move(c), out);
-}
-
-[[gnu::noinline]] cursor skip_not_inlined(cursor c, std::uint64_t const size) noexcept
-{
-    return std::move(c).skip(size);
-}
-
-struct form_value {
-    [[gnu::always_inline]] static cursor next(cursor c, head &out, budget &) noexcept
-    {
-        auto [rest, h] = cbor::detail::read_head(std::move(c));
-        out = h;
-        return std::move(rest);
-    }
-
-    [[gnu::always_inline]] static cursor skip(cursor c, std::uint64_t const size, budget &) noexcept
-    {
-        return std::move(c).skip(size);
-    }
-
-    [[gnu::always_inline]] static cursor fail(budget &) noexcept
-    {
-        return cursor::fail(cbor::error::too_little_data);
-    }
-};
-
-struct form_out : form_value {
-    [[gnu::always_inline]] static cursor next(cursor c, head &out, budget &) noexcept
-    {
-        return cbor::detail::read_head_into(std::move(c), out);
-    }
-};
-
-struct form_shift : form_value {
-    [[gnu::always_inline]] static cursor next(cursor c, head &out, budget &) noexcept
-    {
-        auto [rest, h] = cbor::detail::read_head_by_shift(std::move(c));
-        out = h;
-        return std::move(rest);
-    }
-};
-
-struct form_table : form_value {
-    [[gnu::always_inline]] static cursor next(cursor c, head &out, budget &) noexcept
-    {
-        auto [rest, h] = cbor::detail::read_head_by_table(std::move(c));
-        out = h;
-        return std::move(rest);
-    }
-};
-
-struct form_initial : form_value {
-    [[gnu::always_inline]] static cursor next(cursor c, head &out, budget &) noexcept
-    {
-        auto [rest, h] = cbor::detail::read_head_by_initial_byte(std::move(c));
-        out = h;
-        return std::move(rest);
-    }
-};
-
-struct form_in_a_padded_copy : form_value {
-    [[gnu::always_inline]] static cursor next(cursor c, head &out, budget &) noexcept
-    {
-        auto [rest, h] = cbor::detail::read_head_in_a_padded_copy(std::move(c));
-        out = h;
-        return std::move(rest);
-    }
-};
-
-struct form_padded : form_value {
-};
-
-struct form_budget : form_value {
-    [[gnu::always_inline]] static cursor next(cursor c, head &out, budget &work) noexcept
-    {
-        auto [rest, h] = cbor::detail::read_head_with_the_kind_in_the_budget(std::move(c), work);
-        out = h;
-        return std::move(rest);
-    }
-
-    [[gnu::always_inline]] static cursor skip(cursor c, std::uint64_t const size, budget &work) noexcept
-    {
-        cursor rest = std::move(c).skip(size);
-        if (!rest) [[unlikely]]
-            return cbor::detail::keep_the_kind_in_the_budget(std::move(rest), work);
-        return rest;
-    }
-
-    [[gnu::always_inline]] static cursor fail(budget &work) noexcept
-    {
-        return work.fail(cbor::error::too_little_data);
-    }
-};
-
-struct form_noinline : form_value {
-    [[gnu::always_inline]] static cursor next(cursor c, head &out, budget &) noexcept
-    {
-        auto [rest, h] = read_head_not_inlined(std::move(c));
-        out = h;
-        return std::move(rest);
-    }
-
-    [[gnu::always_inline]] static cursor skip(cursor c, std::uint64_t const size, budget &) noexcept
-    {
-        return std::move(take_not_inlined(std::move(c), size).rest);
-    }
-};
-
-struct form_noinline_out : form_value {
-    [[gnu::always_inline]] static cursor next(cursor c, head &out, budget &) noexcept
-    {
-        return read_head_not_inlined_into(std::move(c), out);
-    }
-
-    [[gnu::always_inline]] static cursor skip(cursor c, std::uint64_t const size, budget &) noexcept
-    {
-        return skip_not_inlined(std::move(c), size);
-    }
-};
-
-template <class Heads, class Form>
-[[gnu::always_inline]] inline item_read<Heads> read_item_in(cursor c, budget &work, std::size_t const size) noexcept
-{
-    Heads heads{};
-    pending open;
-    for (;;) {
-        head h{};
-        cursor rest = Form::next(std::move(c), h, work);
-        if (!rest) [[unlikely]]
-            return {};
-        unsigned const major = h.major();
-        heads.add(major, h.argument);
-        if (major == major_byte_string || major == major_text_string) {
-            c = Form::skip(std::move(rest), h.argument, work);
-            if (!c) [[unlikely]]
-                return {};
-        } else if (major == major_array || major == major_map) {
-            bool const fits = major == major_map ? open.add_pairs(h.argument, rest) : open.add(h.argument, rest);
-            if (!fits) [[unlikely]] {
-                c = Form::fail(work);
-                return {};
-            }
-            c = std::move(rest);
-        } else if (major == major_tag) {
-            if (!open.add(1, rest)) [[unlikely]] {
-                c = Form::fail(work);
-                return {};
-            }
-            c = std::move(rest);
-        } else {
-            c = std::move(rest);
-        }
-        if (open.none())
-            return {heads, size - c.left()};
-        open.one_done();
-    }
-}
-
-template <class Heads>
-[[gnu::always_inline]] inline item_read<Heads> read_item(std::string_view const encoded)
-{
-    std::span<std::byte const> const input = std::as_bytes(std::span(encoded));
-    if constexpr (std::same_as<FORM, form_padded>) {
-        if (encoded.size() <= cbor::detail::longest_input_of_a_padded_copy)
-            return cbor::detail::read_a_padded_copy(input, [size = encoded.size()](cursor c, budget &work) noexcept {
-                return read_item_in<Heads, form_in_a_padded_copy>(std::move(c), work, size);
-            });
-    }
-    return cbor::detail::read_with_new_budget(input, [size = encoded.size()](cursor c, budget &work) noexcept {
-        return read_item_in<Heads, FORM>(std::move(c), work, size);
-    });
 }
 
 constexpr bool checked = true;

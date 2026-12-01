@@ -47,7 +47,8 @@ namespace detail
 
 class well_formedness
 {
-    static constexpr cursor skip_item(cursor c) noexcept
+    template <bool Padded>
+    static constexpr cursor<Padded> skip_item(cursor<Padded> c) noexcept
     {
         pending open;
         for (;;) {
@@ -58,22 +59,22 @@ class well_formedness
             if (major == major_type::byte_string || major == major_type::text_string) {
                 if (error const exceeded = validity::check_argument<true>(major, h.argument).error_or(error{});
                     exceeded != error{}) [[unlikely]]
-                    return cursor::fail(exceeded);
+                    return cursor<Padded>::fail(exceeded);
                 c = std::move(rest).skip(h.argument);
                 if (!c) [[unlikely]]
                     return c;
             } else if (major == major_type::array || major == major_type::map) {
                 if (error const exceeded = validity::check_argument<true>(major, h.argument).error_or(error{});
                     exceeded != error{}) [[unlikely]]
-                    return cursor::fail(exceeded);
+                    return cursor<Padded>::fail(exceeded);
                 bool const fits = major == major_type::map ? open.add_pairs(h.argument, rest)
                                                            : open.add(h.argument, rest);
                 if (!fits) [[unlikely]]
-                    return cursor::fail(error::too_little_data);
+                    return cursor<Padded>::fail(error::too_little_data);
                 c = std::move(rest);
             } else if (major == major_type::tag) {
                 if (!open.add(1, rest)) [[unlikely]]
-                    return cursor::fail(error::too_little_data);
+                    return cursor<Padded>::fail(error::too_little_data);
                 c = std::move(rest);
             } else {
                 c = std::move(rest);
@@ -86,14 +87,16 @@ class well_formedness
 
     static std::expected<std::size_t, error> item_size_or_error(std::string_view const encoded) noexcept
     {
-        return read_with_new_budget(
-            std::as_bytes(std::span(encoded)),
-            [size = encoded.size()](cursor c, budget &) noexcept -> std::expected<std::size_t, error> {
-                cursor const after = skip_item(std::move(c));
-                if (!after) [[unlikely]]
-                    return std::unexpected(after.kind());
-                return size - after.left();
-            });
+        auto const size_of_the_item = [size = encoded.size()](auto c, budget &) noexcept -> std::expected<std::size_t, error> {
+            auto const after = skip_item(std::move(c));
+            if (!after) [[unlikely]]
+                return std::unexpected(after.kind());
+            return size - after.left();
+        };
+        std::span<std::byte const> const input = std::as_bytes(std::span(encoded));
+        if (encoded.size() <= longest_input_of_a_padded_copy)
+            return read_a_padded_copy(input, size_of_the_item);
+        return read_with_new_budget(input, size_of_the_item);
     }
 
     friend result<std::size_t> cbor::item_size(std::string_view encoded);

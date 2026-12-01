@@ -17,7 +17,6 @@ export FLOOR_DOCS=/docs
 define_of() {
 	case $1 in
 	before | core | core_again) echo -DARM_LIBRARY ;;
-	form_*) echo "-DARM_FORM -DFORM=$1" ;;
 	hand) echo -DARM_HAND ;;
 	hand_wide) echo -DARM_HAND_WIDE ;;
 	hand_checked) echo -DARM_HAND_CHECKED ;;
@@ -29,7 +28,6 @@ build_arm() {
 	local arm=$1 library="" include=/include
 	[ "$arm" = tinycbor ] && library=-ltinycbor
 	[ "$arm" = before ] && include=/run-dir/before/include
-	case $arm in form_*) include=/run-dir/forms/include ;; esac
 	"$COMPILER" $flags $(warnings_for "$COMPILER") $(define_of "$arm") -DARM_NAME="\"$arm\"" -I"$include" \
 		/floor/floor.cpp $library -lbenchmark -lpthread -o "$out/bin/$arm" 2> "$out/log/build.$arm"
 }

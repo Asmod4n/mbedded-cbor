@@ -3,6 +3,7 @@
 # From std::span and std::string_view the list holds only a construction from a whole container, a copy, size
 # and empty. chars_of, the read of a std::expected with * and the checks of cbor::detail::validity are code
 # from before the core: an entry goes when its header is ported.
+cast	major_type		<dependent type>
 cast	major_type		unsigned int
 construct	result<std::size_t>		void (std::expected<unsigned long, cbor::error> &&)
 construct	std::expected<std::size_t, error>		void () noexcept(is_nothrow_default_constructible_v<unsigned long>)
@@ -12,23 +13,38 @@ construct	std::expected<std::size_t, error>		void (unsigned long &&) noexcept(is
 construct	std::shared_ptr<const void>		void () noexcept
 construct	std::shared_ptr<const void>		void (const shared_ptr<const void> &) noexcept
 construct	std::shared_ptr<const void>		void (shared_ptr<const void> &&) noexcept
+construct	std::span<const std::byte>		void (const span<const std::byte> &) noexcept
 construct	std::span<remove_reference_t<ranges::range_reference_t<const std::basic_string_view<char, std::char_traits<char>> &>>>		void (const std::basic_string_view<char> &) noexcept(noexcept(ranges::data(__range)) && noexcept(ranges::size(__range)))
 construct	std::span<remove_reference_t<ranges::range_reference_t<std::basic_string_view<char, std::char_traits<char>> &>>>		void (std::basic_string_view<char> &) noexcept(noexcept(ranges::data(__range)) && noexcept(ranges::size(__range)))
 construct	std::string_view		void () noexcept
 construct	std::string_view		void (const basic_string_view<char> &) noexcept
 construct	std::unexpected<cbor::error>		void (cbor::error &&) noexcept(is_nothrow_constructible_v<cbor::error, cbor::error>)
 construct	value_type		void (std::basic_string_view<char> &&)
+dependent		add	
+dependent		add_pairs	
+dependent		argument	
 dependent		chars_of	
+dependent		check_argument	
+dependent		cursor<Padded>::fail	
+dependent		error_or	
 dependent		is_array_v	
 dependent		item_size	
+dependent		kind	
+dependent		left	
+dependent		major	
 dependent		move	
+dependent		read_head	
+dependent		skip	
+dependent		skip_item	
+dependent		std::unexpected	
 dependent		throw_logic_error_if_null	
 function		as_bytes	span<const byte, 18446744073709551615UL == dynamic_extent ? dynamic_extent : 18446744073709551615UL * sizeof(const char)> (span<const char, 18446744073709551615UL>) noexcept
 function		chars_of	std::string_view (const std::basic_string<char> &) noexcept
 function		chars_of	std::string_view (const std::basic_string_view<char> &) noexcept
 function		chars_of	std::string_view (const std::span<const std::byte> &) noexcept
 function		check_argument	std::expected<void, error> (const major_type, const std::uint64_t)
-function		move	typename std::remove_reference<cbor::detail::cursor &>::type &&(cbor::detail::cursor &) noexcept
+function		move	typename std::remove_reference<cbor::detail::cursor<false> &>::type &&(cbor::detail::cursor<false> &) noexcept
+function		move	typename std::remove_reference<cbor::detail::cursor<true> &>::type &&(cbor::detail::cursor<true> &) noexcept
 function		move	typename std::remove_reference<std::shared_ptr<const std::basic_string<char, std::char_traits<char>, std::allocator<char>>> &>::type &&(std::shared_ptr<const std::basic_string<char>> &) noexcept
 function		move	typename std::remove_reference<std::shared_ptr<const void> &>::type &&(std::shared_ptr<const void> &) noexcept
 function		operator*	const unsigned long &() const & noexcept
