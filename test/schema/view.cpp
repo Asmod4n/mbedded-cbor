@@ -133,7 +133,7 @@ TEST_CASE("view: the iterator and the view model the standard concepts")
     CHECK((std::same_as<decltype(std::declval<V const &>().rbegin()), std::reverse_iterator<I>>));
     CHECK((std::same_as<decltype(std::declval<V const &>().cbegin()), I>));
     CHECK((std::same_as<decltype(std::declval<V const &>()[0]), double>));
-    CHECK((std::same_as<decltype(std::declval<V const &>().at(0)), cbor::result<double>>));
+    CHECK((std::same_as<decltype(std::declval<V const &>().at(0)), cbor::expected<double>>));
     CHECK((std::same_as<decltype(std::declval<V const &>().front()), double>));
     CHECK((!std::ranges::borrowed_range<V>));
     CHECK((!std::ranges::contiguous_range<V>));

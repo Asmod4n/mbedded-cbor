@@ -8,7 +8,7 @@ template <class T, cbor::fixed_string Path, class I>
 concept path_reads_at = requires(typename form<T>::template accessor<> const &a, I const i) { a.template at_path<Path>(i); };
 
 template <class = void>
-std::string text_of(cbor::result<std::string_view> const &r)
+std::string text_of(cbor::expected<std::string_view> const &r)
 {
     return r ? std::string(*r) : "(error)"s;
 }
@@ -109,10 +109,10 @@ TEST_CASE("path: a path compiles where it names a part of the type")
     CHECK_FALSE(path_reads<garage, "tires">);
     CHECK(path_reads<garage, "@.tires">);
     using A = form<garage>::accessor<>;
-    CHECK(std::same_as<decltype(std::declval<A const &>().at_path<"@.names[0]">()), cbor::result<std::string_view>>);
-    CHECK(std::same_as<decltype(std::declval<A const &>().at_path<"@.tires[]">(0uz)), cbor::result<form<garage>::accessor<cbor::fixed_element<tire>>>>);
+    CHECK(std::same_as<decltype(std::declval<A const &>().at_path<"@.names[0]">()), cbor::expected<std::string_view>>);
+    CHECK(std::same_as<decltype(std::declval<A const &>().at_path<"@.tires[]">(0uz)), cbor::expected<form<garage>::accessor<cbor::fixed_element<tire>>>>);
     CHECK(std::same_as<decltype(std::declval<A const &>().at_path<"@.tires">()),
-                       cbor::result<form<garage>::accessor<std::vector<tire>>>>);
+                       cbor::expected<form<garage>::accessor<std::vector<tire>>>>);
 }
 
 // An accessor of a list gives its size and its elements; an accessor of a struct gives its fields. A leaf through

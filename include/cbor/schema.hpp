@@ -49,6 +49,7 @@
 #include "describe.hpp"
 #include "encode.hpp"
 #include "error.hpp"
+#include "expected.hpp"
 #include "head.hpp"
 #include "item_size.hpp"
 #include "ref.hpp"
@@ -152,7 +153,7 @@ class indexing_iterator
         }();
         detail::validity::throw_logic_error_if(!element.has_value(),
                                                "cbor::schema: the iterator is outside of its list");
-        return *std::move(element);
+        return std::move(*element);
     }
 
     template <class>
@@ -2427,7 +2428,7 @@ class reflection
     }
 
     template <class M, bool Verified = true>
-    [[gnu::always_inline]] static std::expected<M, error> read_fixed_leaf(fixed<sizeof(fixed_leaf_t<M>)> const in) noexcept
+    [[gnu::always_inline]] static expected<M> read_fixed_leaf(fixed<sizeof(fixed_leaf_t<M>)> const in) noexcept
     {
         using L = fixed_leaf_t<M>;
         L const value = in.template little_endian<L>();
@@ -2963,7 +2964,7 @@ class reflection
     CBOR_ALWAYS_INLINE static auto walk_fixed(cursor const &message, budget &work,
                                               fixed<fixed_width<S>()> const element, detail::directory const floor,
                                               std::array<std::size_t, index_arguments<Path>()> const &indexes)
-        -> std::expected<typename decltype(fixed_path_result<Root, S, Path, At, Verified>())::type, error>
+        -> expected<typename decltype(fixed_path_result<Root, S, Path, At, Verified>())::type>
     {
         constexpr std::string_view path = Path.view();
         if constexpr (At == path.size()) {
@@ -2990,7 +2991,7 @@ class reflection
     }
 
     template <class E>
-    CBOR_ALWAYS_INLINE static std::expected<E, error> typed_array_element_at(bytes const list, std::uint64_t const length,
+    CBOR_ALWAYS_INLINE static expected<E> typed_array_element_at(bytes const list, std::uint64_t const length,
                                                                              std::size_t const i)
     {
         auto const element = element_at<sizeof(E)>(list, length, i);
@@ -3000,7 +3001,7 @@ class reflection
     }
 
     template <class Root, class S, bool Verified>
-    CBOR_ALWAYS_INLINE static std::expected<typename cbor::schema<Root>::template accessor<fixed_element<S>, Verified>, error>
+    CBOR_ALWAYS_INLINE static expected<typename cbor::schema<Root>::template accessor<fixed_element<S>, Verified>>
     fixed_element_at(std::shared_ptr<void const> const &owner, bytes const encoded, bytes const list,
                      std::uint64_t const length, std::size_t const i, detail::directory const dir)
     {
@@ -3013,7 +3014,7 @@ class reflection
     }
 
     template <class Root, class E, bool Verified>
-    CBOR_ALWAYS_INLINE static std::expected<typename cbor::schema<Root>::template accessor<E, Verified>, error>
+    CBOR_ALWAYS_INLINE static expected<typename cbor::schema<Root>::template accessor<E, Verified>>
     record_element_at(std::shared_ptr<void const> const &owner, bytes const encoded, bytes const list,
                       std::uint64_t const length, std::size_t const i, detail::directory const dir)
     {
@@ -3043,7 +3044,7 @@ class reflection
     CBOR_ALWAYS_INLINE static auto walk_record(cursor const &message, budget &work,
                                                fixed<fixed_size<E, Root>()> const record, detail::directory const floor,
                                                std::array<std::size_t, index_arguments<Path>()> const &indexes)
-        -> std::expected<typename decltype(path_result<Root, E, Path, At, Verified>())::type, error>
+        -> expected<typename decltype(path_result<Root, E, Path, At, Verified>())::type>
     {
         auto const base = record_base<Root, E, Verified>(record, work);
         if (!base) [[unlikely]]
@@ -3056,7 +3057,7 @@ class reflection
     walk_path(cursor const &message, budget &work, fixed<fixed_size<T, Root>()> const field,
               detail::directory const floor, std::size_t const base,
               std::array<std::size_t, index_arguments<Path>()> const &indexes)
-        -> std::expected<typename decltype(path_result<Root, T, Path, At, Verified>())::type, error>
+        -> expected<typename decltype(path_result<Root, T, Path, At, Verified>())::type>
     {
         using U = std::remove_cv_t<T>;
         constexpr std::string_view path = Path.view();
@@ -3727,11 +3728,11 @@ class typed_array_view
     {
     }
 
-    static std::expected<typed_array_view, error> part(std::shared_ptr<void const> of, detail::bytes const whole,
+    static expected<typed_array_view> part(std::shared_ptr<void const> of, detail::bytes const whole,
                                                        std::size_t const first, std::size_t const count)
     {
         return detail::read_with_new_budget(
-            whole.text(), [&of, first, count](detail::cursor all, detail::budget &) -> std::expected<typed_array_view, error> {
+            whole.text(), [&of, first, count](detail::cursor all, detail::budget &) -> expected<typed_array_view> {
                 auto [rest, kept] = std::move(all).skip(first * sizeof(E)).take(count * sizeof(E));
                 if (!rest) [[unlikely]]
                     return std::unexpected(rest.kind());
@@ -3848,42 +3849,42 @@ public:
         return *element;
     }
 
-    CBOR_ALWAYS_INLINE result<typed_array_view> first(std::size_t const n) const &
+    CBOR_ALWAYS_INLINE expected<typed_array_view> first(std::size_t const n) const &
     {
         if (error const c = detail::validity::check_count(n, size()).error_or(error{}); c != error{})
             [[unlikely]]
-            return result<typed_array_view>(std::unexpect, c);
-        return result<typed_array_view>(part(owner, elements, 0, n));
+            return expected<typed_array_view>(std::unexpect, c);
+        return part(owner, elements, 0, n);
     }
 
-    CBOR_ALWAYS_INLINE result<typed_array_view> first(std::size_t const n) &&
+    CBOR_ALWAYS_INLINE expected<typed_array_view> first(std::size_t const n) &&
     {
         if (error const c = detail::validity::check_count(n, size()).error_or(error{}); c != error{})
             [[unlikely]]
-            return result<typed_array_view>(std::unexpect, c);
-        return result<typed_array_view>(part(std::move(owner), std::exchange(elements, detail::bytes()), 0, n));
+            return expected<typed_array_view>(std::unexpect, c);
+        return part(std::move(owner), std::exchange(elements, detail::bytes()), 0, n);
     }
 
-    CBOR_ALWAYS_INLINE result<typed_array_view> last(std::size_t const n) const &
+    CBOR_ALWAYS_INLINE expected<typed_array_view> last(std::size_t const n) const &
     {
         if (error const c = detail::validity::check_count(n, size()).error_or(error{}); c != error{})
             [[unlikely]]
-            return result<typed_array_view>(std::unexpect, c);
-        return result<typed_array_view>(part(owner, elements, size() - n, n));
+            return expected<typed_array_view>(std::unexpect, c);
+        return part(owner, elements, size() - n, n);
     }
 
-    CBOR_ALWAYS_INLINE result<typed_array_view> last(std::size_t const n) &&
+    CBOR_ALWAYS_INLINE expected<typed_array_view> last(std::size_t const n) &&
     {
         if (error const c = detail::validity::check_count(n, size()).error_or(error{}); c != error{})
             [[unlikely]]
-            return result<typed_array_view>(std::unexpect, c);
+            return expected<typed_array_view>(std::unexpect, c);
         std::size_t const first = size() - n;
-        return result<typed_array_view>(part(std::move(owner), std::exchange(elements, detail::bytes()), first, n));
+        return part(std::move(owner), std::exchange(elements, detail::bytes()), first, n);
     }
 
-    CBOR_ALWAYS_INLINE result<E> at(std::size_t const i) const
+    CBOR_ALWAYS_INLINE expected<E> at(std::size_t const i) const
     {
-        return result<E>(detail::reflection::typed_array_element_at<E>(elements, size(), i));
+        return detail::reflection::typed_array_element_at<E>(elements, size(), i);
     }
 
     CBOR_ALWAYS_INLINE E operator[](std::size_t const i) const
@@ -4155,7 +4156,7 @@ public:
      *
      * A path that starts with `@` starts at `U`.
      * A path that starts with `$` starts at the root.
-     * The result is a cbor::result: the value of a number, `bool` or enum; a `std::string_view` of a text; the
+     * The result is a cbor::expected: the value of a number, `bool` or enum; a `std::string_view` of a text; the
      * accessor of a struct, a list or a map.
      * Every result holds the owner of the bytes.
      * The accessor of a `std::variant<A...>` member has `index()` and `get<A>()`.
@@ -4304,7 +4305,7 @@ public:
                 using X = typename decltype(detail::reflection::path_result<T, T, Path, 1, Verified>())::type;
                 auto [rest, root] = root_of(message, work, dir);
                 if (!rest) [[unlikely]]
-                    return std::expected<X, error>(std::unexpect, rest.kind());
+                    return expected<X>(std::unexpect, rest.kind());
                 return detail::reflection::walk_path<T, T, Path, 1, Verified, true>(message, work, root, dir, 0, i);
             } else if constexpr (detail::reflection::is_list<U> && path.size() > 1) {
                 using E = std::ranges::range_value_t<U>;
@@ -4316,17 +4317,17 @@ public:
                     detail::reflection::index_selected<U, Path, 1>(i));
                 if constexpr (detail::reflection::is_typed_array<U>) {
                     if (!rest) [[unlikely]]
-                        return std::expected<F, error>(std::unexpect, rest.kind());
-                    return std::expected<F, error>(element.template little_endian<F>());
+                        return expected<F>(std::unexpect, rest.kind());
+                    return expected<F>(element.template little_endian<F>());
                 } else if constexpr (detail::reflection::is_fixed_vector<U>) {
                     using X = typename decltype(detail::reflection::fixed_path_result<T, F, Path, close + 1, Verified>())::type;
                     if (!rest) [[unlikely]]
-                        return std::expected<X, error>(std::unexpect, rest.kind());
+                        return expected<X>(std::unexpect, rest.kind());
                     return detail::reflection::walk_fixed<T, F, Path, close + 1, Verified>(message, work, element, dir, i);
                 } else {
                     using X = typename decltype(detail::reflection::path_result<T, E, Path, close + 1, Verified>())::type;
                     if (!rest) [[unlikely]]
-                        return std::expected<X, error>(std::unexpect, rest.kind());
+                        return expected<X>(std::unexpect, rest.kind());
                     return detail::reflection::walk_record<T, E, Path, close + 1, Verified>(message, work, element, dir, i);
                 }
             } else {
@@ -4418,8 +4419,7 @@ public:
                      sizeof...(Index) == detail::reflection::index_arguments<Path>() && std::is_lvalue_reference_v<Self>)
         CBOR_ALWAYS_INLINE auto at_path(this Self &&self, Index const... indexes)
         {
-            auto read = self.template at_path_or_error<Path>(indexes...);
-            return result<typename decltype(read)::value_type>(std::move(read));
+            return self.template at_path_or_error<Path>(indexes...);
         }
 
         template <fixed_string Path, class Self, std::convertible_to<std::size_t>... Index>
@@ -4434,9 +4434,8 @@ public:
             }(std::type_identity<X>{}))::type;
             auto const list = self.template at_path_or_error<Path>(indexes...);
             if (!list) [[unlikely]]
-                return result<typed_array_view<E>>(std::unexpect, list.error());
-            return result<typed_array_view<E>>(
-                typed_array_view<E>(std::forward_like<Self>(self.owner), list->items.data));
+                return expected<typed_array_view<E>>(std::unexpect, list.error());
+            return expected<typed_array_view<E>>(typed_array_view<E>(std::forward_like<Self>(self.owner), list->items.data));
         }
 
         /**
@@ -4589,7 +4588,7 @@ public:
                 using X = typename decltype(detail::reflection::path_result<T, T, Path, 1, Verified>())::type;
                 auto [rest, root] = root_of(message, work, dir);
                 if (!rest) [[unlikely]]
-                    return std::expected<X, error>(std::unexpect, rest.kind());
+                    return expected<X>(std::unexpect, rest.kind());
                 return detail::reflection::walk_path<T, T, Path, 1, Verified, true>(message, work, root, dir, 0, i);
             } else {
                 return detail::reflection::walk_fixed<T, S, Path, 1, Verified>(message, work, element, dir, i);
@@ -4640,8 +4639,7 @@ public:
                      sizeof...(Index) == detail::reflection::index_arguments<Path>() && std::is_lvalue_reference_v<Self>)
         CBOR_ALWAYS_INLINE auto at_path(this Self &&self, Index const... indexes)
         {
-            auto read = self.template at_path_or_error<Path>(indexes...);
-            return result<typename decltype(read)::value_type>(std::move(read));
+            return self.template at_path_or_error<Path>(indexes...);
         }
     };
 
@@ -4684,6 +4682,25 @@ public:
             return false;
         }
 
+        template <class V>
+        static consteval std::type_identity<borrowed_accessor<V, Verified>> borrowed(std::type_identity<accessor<V, Verified>>)
+        {
+            return {};
+        }
+
+        template <class A>
+        struct borrow {
+            A &list;
+            std::shared_ptr<void const> const &owner;
+
+            template <class V>
+                requires std::same_as<A, accessor<V, Verified>>
+            operator borrowed_accessor<V, Verified>() &&
+            {
+                return borrowed_accessor<V, Verified>(std::move(list), owner);
+            }
+        };
+
         template <class, bool>
         friend class accessor;
 
@@ -4702,14 +4719,12 @@ public:
         CBOR_ALWAYS_INLINE auto at_path(Index const... indexes) const
         {
             auto read = held.template walk<Path>(indexes...);
-            if constexpr (iterable(std::type_identity<typename decltype(read)::value_type>{})) {
-                auto const borrow = [this, &read] {
-                    return std::move(read).transform([this]<class V>(accessor<V, Verified> &&list) {
-                        return borrowed_accessor<V, Verified>(std::move(list), owner);
-                    });
-                };
-                using X = typename std::invoke_result_t<decltype(borrow) const &>::value_type;
-                return result<X>(std::in_place_type<std::expected<X, error>>, borrow);
+            using A = typename decltype(read)::value_type;
+            if constexpr (iterable(std::type_identity<A>{})) {
+                using X = typename decltype(borrowed(std::type_identity<A>{}))::type;
+                if (!read) [[unlikely]]
+                    return expected<X>(std::unexpect, read.error());
+                return expected<X>(std::in_place, borrow<A>{*read, owner});
             } else {
                 if constexpr (requires { read->owner; })
                     if (read)
@@ -4717,7 +4732,7 @@ public:
                 if constexpr (requires { (*read)->owner; })
                     if (read && *read)
                         (*read)->owner = owner;
-                return result<typename decltype(read)::value_type>(std::move(read));
+                return read;
             }
         }
 
@@ -4799,14 +4814,14 @@ public:
 
         template <class E, class Self>
             requires(std::is_lvalue_reference_v<Self> && (std::same_as<E, A> || ...))
-        result<alternative_result<E>> get(this Self &&self)
+        expected<alternative_result<E>> get(this Self &&self)
         {
-            return result<alternative_result<E>>(self.template get_or_error<E>());
+            return self.template get_or_error<E>();
         }
 
     private:
         template <class E>
-        std::expected<alternative_result<E>, error> get_or_error() const
+        expected<alternative_result<E>> get_or_error() const
         {
             detail::validity::throw_logic_error_if_empty(owner, "cbor::schema::accessor::get: the accessor was moved from");
             constexpr std::size_t k = detail::reflection::index_in<E>(std::tuple<std::type_identity<A>...>{});
@@ -4819,7 +4834,7 @@ public:
                                                                                       : detail::reflection::fixed_size<E, T>();
                 return detail::read_with_new_budget(
                     held.data.text(),
-                    [this](detail::cursor alternative, detail::budget &) -> std::expected<alternative_result<E>, error> {
+                    [this](detail::cursor alternative, detail::budget &) -> expected<alternative_result<E>> {
                         auto [rest, block] = std::move(alternative).template take<n>();
                         if (!rest) [[unlikely]]
                             return std::unexpected(rest.kind());
@@ -4866,9 +4881,9 @@ public:
      */
     template <owning_range_of_bytes Encoded>
         requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>())
-    CBOR_ALWAYS_INLINE static result<accessor<T, true>> adopt(Encoded &&encoded)
+    CBOR_ALWAYS_INLINE static expected<accessor<T, true>> adopt(Encoded &&encoded)
     {
-        return result<accessor<T, true>>(path_with_owner<true, detail::description_place::inside>(std::make_shared<Encoded const>(std::move(encoded))));
+        return path_with_owner<true, detail::description_place::inside>(std::make_shared<Encoded const>(std::move(encoded)));
     }
 
     /**
@@ -4876,7 +4891,7 @@ public:
      */
     template <detail::lvalue_owning_range_of_bytes Encoded>
         requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>())
-    static result<accessor<T, true>> adopt(Encoded &&) =
+    static expected<accessor<T, true>> adopt(Encoded &&) =
         CBOR_DELETE("cbor::schema::adopt moves the bytes into a new owner: pass std::move(encoded), or pass a "
                     "std::shared_ptr<T const>");
 
@@ -4885,9 +4900,9 @@ public:
      */
     template <owning_range_of_bytes Encoded>
         requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>())
-    CBOR_ALWAYS_INLINE static result<accessor<T, true>> view(std::shared_ptr<Encoded const> encoded)
+    CBOR_ALWAYS_INLINE static expected<accessor<T, true>> view(std::shared_ptr<Encoded const> encoded)
     {
-        return result<accessor<T, true>>(path_with_owner<true, detail::description_place::inside>(std::move(encoded)));
+        return path_with_owner<true, detail::description_place::inside>(std::move(encoded));
     }
 
     /**
@@ -4895,13 +4910,13 @@ public:
      */
     template <borrowed_range_of_bytes Encoded>
         requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>())
-    CBOR_ALWAYS_INLINE static result<accessor<T, true>> view(std::shared_ptr<void const> owner, Encoded const &encoded)
+    CBOR_ALWAYS_INLINE static expected<accessor<T, true>> view(std::shared_ptr<void const> owner, Encoded const &encoded)
     {
-        return result<accessor<T, true>>(path_with_owner<true, detail::description_place::inside>(std::move(owner), detail::chars_of(encoded)));
+        return path_with_owner<true, detail::description_place::inside>(std::move(owner), detail::chars_of(encoded));
     }
 
     /**
-     * @brief Reads one value at `Path` and returns a cbor::result of it.
+     * @brief Reads one value at `Path` and returns a cbor::expected of it.
      *
      * It makes the checks of cbor::schema::adopt() and of an accessor in one call and keeps nothing: it checks the
      * item that it reads and no part on the path to it.
@@ -4943,8 +4958,7 @@ public:
                  value_holds_no_view<typename decltype(detail::reflection::path_result<T, T, Path, 1>())::type>)
     CBOR_ALWAYS_INLINE static auto at_path(std::string_view const encoded, Index const... indexes)
     {
-        auto read = at_path_with_directory<Path, true, detail::description_place::inside>(encoded, indexes...);
-        return result<typename decltype(read)::value_type>(std::move(read));
+        return at_path_with_directory<Path, true, detail::description_place::inside>(encoded, indexes...);
     }
 
     /**
@@ -4997,9 +5011,9 @@ public:
      */
     template <owning_range_of_bytes Encoded>
         requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>())
-    static result<ref<T>> decode(Encoded &&encoded)
+    static expected<ref<T>> decode(Encoded &&encoded)
     {
-        return result<ref<T>>(decode_with_owner<true, detail::description_place::inside>(std::move(encoded)));
+        return decode_with_owner<true, detail::description_place::inside>(std::move(encoded));
     }
 
     /**
@@ -5007,7 +5021,7 @@ public:
      */
     template <detail::lvalue_owning_range_of_bytes Encoded>
         requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>())
-    static result<ref<T>> decode(Encoded &&) =
+    static expected<ref<T>> decode(Encoded &&) =
         CBOR_DELETE("cbor::schema::decode moves the bytes into a new owner: pass std::move(encoded), or pass a "
                     "std::shared_ptr<T const>");
 
@@ -5016,9 +5030,9 @@ public:
      */
     template <owning_range_of_bytes Encoded>
         requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>())
-    static result<ref<T>> decode(std::shared_ptr<Encoded const> encoded)
+    static expected<ref<T>> decode(std::shared_ptr<Encoded const> encoded)
     {
-        return result<ref<T>>(decode_with_owner<true, detail::description_place::inside>(std::move(encoded)));
+        return decode_with_owner<true, detail::description_place::inside>(std::move(encoded));
     }
 
     /**
@@ -5026,9 +5040,9 @@ public:
      */
     template <owning_range_of_bytes Encoded>
         requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>() && std::is_default_constructible_v<T>)
-    static result<ref<T>> decode(std::shared_ptr<Encoded const> encoded, T &&target)
+    static expected<ref<T>> decode(std::shared_ptr<Encoded const> encoded, T &&target)
     {
-        return result<ref<T>>(decode_with_owner<true, detail::description_place::inside>(std::move(encoded), std::move(target)));
+        return decode_with_owner<true, detail::description_place::inside>(std::move(encoded), std::move(target));
     }
 
     /**
@@ -5036,9 +5050,9 @@ public:
      */
     template <borrowed_range_of_bytes Encoded>
         requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>())
-    static result<ref<T>> decode(std::shared_ptr<void const> owner, Encoded const &encoded)
+    static expected<ref<T>> decode(std::shared_ptr<void const> owner, Encoded const &encoded)
     {
-        return result<ref<T>>(decode_with_owner<true, detail::description_place::inside>(std::move(owner), detail::chars_of(encoded)));
+        return decode_with_owner<true, detail::description_place::inside>(std::move(owner), detail::chars_of(encoded));
     }
 
     /**
@@ -5046,10 +5060,10 @@ public:
      */
     template <borrowed_range_of_bytes Encoded>
         requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>() && std::is_default_constructible_v<T>)
-    static result<ref<T>> decode(std::shared_ptr<void const> owner, Encoded const &encoded, T &&target)
+    static expected<ref<T>> decode(std::shared_ptr<void const> owner, Encoded const &encoded, T &&target)
     {
-        return result<ref<T>>(decode_with_owner<true, detail::description_place::inside>(std::move(owner), detail::chars_of(encoded),
-                                     std::move(target)));
+        return decode_with_owner<true, detail::description_place::inside>(std::move(owner), detail::chars_of(encoded),
+                                     std::move(target));
     }
 
     /**
@@ -5110,9 +5124,9 @@ public:
      */
     template <owning_range_of_bytes Encoded>
         requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>())
-    CBOR_ALWAYS_INLINE static result<accessor<T, false>> unverified_adopt(Encoded &&encoded)
+    CBOR_ALWAYS_INLINE static expected<accessor<T, false>> unverified_adopt(Encoded &&encoded)
     {
-        return result<accessor<T, false>>(path_with_owner<false, detail::description_place::inside>(std::make_shared<Encoded const>(std::move(encoded))));
+        return path_with_owner<false, detail::description_place::inside>(std::make_shared<Encoded const>(std::move(encoded)));
     }
 
     /**
@@ -5121,7 +5135,7 @@ public:
      */
     template <detail::lvalue_owning_range_of_bytes Encoded>
         requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>())
-    static result<accessor<T, false>> unverified_adopt(Encoded &&) =
+    static expected<accessor<T, false>> unverified_adopt(Encoded &&) =
         CBOR_DELETE("cbor::schema::unverified_adopt moves the bytes into a new owner: pass std::move(encoded), or "
                     "pass a std::shared_ptr<T const>");
 
@@ -5130,9 +5144,9 @@ public:
      */
     template <owning_range_of_bytes Encoded>
         requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>())
-    CBOR_ALWAYS_INLINE static result<accessor<T, false>> unverified_view(std::shared_ptr<Encoded const> encoded)
+    CBOR_ALWAYS_INLINE static expected<accessor<T, false>> unverified_view(std::shared_ptr<Encoded const> encoded)
     {
-        return result<accessor<T, false>>(path_with_owner<false, detail::description_place::inside>(std::move(encoded)));
+        return path_with_owner<false, detail::description_place::inside>(std::move(encoded));
     }
 
     /**
@@ -5140,9 +5154,9 @@ public:
      */
     template <borrowed_range_of_bytes Encoded>
         requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>())
-    CBOR_ALWAYS_INLINE static result<accessor<T, false>> unverified_view(std::shared_ptr<void const> owner, Encoded const &encoded)
+    CBOR_ALWAYS_INLINE static expected<accessor<T, false>> unverified_view(std::shared_ptr<void const> owner, Encoded const &encoded)
     {
-        return result<accessor<T, false>>(path_with_owner<false, detail::description_place::inside>(std::move(owner), detail::chars_of(encoded)));
+        return path_with_owner<false, detail::description_place::inside>(std::move(owner), detail::chars_of(encoded));
     }
 
     /**
@@ -5168,8 +5182,7 @@ public:
                  value_holds_no_view<typename decltype(detail::reflection::path_result<T, T, Path, 1>())::type>)
     CBOR_ALWAYS_INLINE static auto unverified_at_path(std::string_view const encoded, Index const... indexes)
     {
-        auto read = at_path_with_directory<Path, false, detail::description_place::inside>(encoded, indexes...);
-        return result<typename decltype(read)::value_type>(std::move(read));
+        return at_path_with_directory<Path, false, detail::description_place::inside>(encoded, indexes...);
     }
 
     /**
@@ -5200,9 +5213,9 @@ public:
      */
     template <owning_range_of_bytes Encoded>
         requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>())
-    static result<ref<T>> unverified_decode(Encoded &&encoded)
+    static expected<ref<T>> unverified_decode(Encoded &&encoded)
     {
-        return result<ref<T>>(decode_with_owner<false, detail::description_place::inside>(std::move(encoded)));
+        return decode_with_owner<false, detail::description_place::inside>(std::move(encoded));
     }
 
     /**
@@ -5211,7 +5224,7 @@ public:
      */
     template <detail::lvalue_owning_range_of_bytes Encoded>
         requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>())
-    static result<ref<T>> unverified_decode(Encoded &&) =
+    static expected<ref<T>> unverified_decode(Encoded &&) =
         CBOR_DELETE("cbor::schema::unverified_decode moves the bytes into a new owner: pass std::move(encoded), or "
                     "pass a std::shared_ptr<T const>");
 
@@ -5220,9 +5233,9 @@ public:
      */
     template <owning_range_of_bytes Encoded>
         requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>())
-    static result<ref<T>> unverified_decode(std::shared_ptr<Encoded const> encoded)
+    static expected<ref<T>> unverified_decode(std::shared_ptr<Encoded const> encoded)
     {
-        return result<ref<T>>(decode_with_owner<false, detail::description_place::inside>(std::move(encoded)));
+        return decode_with_owner<false, detail::description_place::inside>(std::move(encoded));
     }
 
     /**
@@ -5230,9 +5243,9 @@ public:
      */
     template <owning_range_of_bytes Encoded>
         requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>() && std::is_default_constructible_v<T>)
-    static result<ref<T>> unverified_decode(std::shared_ptr<Encoded const> encoded, T &&target)
+    static expected<ref<T>> unverified_decode(std::shared_ptr<Encoded const> encoded, T &&target)
     {
-        return result<ref<T>>(decode_with_owner<false, detail::description_place::inside>(std::move(encoded), std::move(target)));
+        return decode_with_owner<false, detail::description_place::inside>(std::move(encoded), std::move(target));
     }
 
     /**
@@ -5240,9 +5253,9 @@ public:
      */
     template <borrowed_range_of_bytes Encoded>
         requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>())
-    static result<ref<T>> unverified_decode(std::shared_ptr<void const> owner, Encoded const &encoded)
+    static expected<ref<T>> unverified_decode(std::shared_ptr<void const> owner, Encoded const &encoded)
     {
-        return result<ref<T>>(decode_with_owner<false, detail::description_place::inside>(std::move(owner), detail::chars_of(encoded)));
+        return decode_with_owner<false, detail::description_place::inside>(std::move(owner), detail::chars_of(encoded));
     }
 
     /**
@@ -5250,10 +5263,10 @@ public:
      */
     template <borrowed_range_of_bytes Encoded>
         requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>() && std::is_default_constructible_v<T>)
-    static result<ref<T>> unverified_decode(std::shared_ptr<void const> owner, Encoded const &encoded, T &&target)
+    static expected<ref<T>> unverified_decode(std::shared_ptr<void const> owner, Encoded const &encoded, T &&target)
     {
-        return result<ref<T>>(decode_with_owner<false, detail::description_place::inside>(std::move(owner), detail::chars_of(encoded),
-                                     std::move(target)));
+        return decode_with_owner<false, detail::description_place::inside>(std::move(owner), detail::chars_of(encoded),
+                                     std::move(target));
     }
 
     /**
@@ -5401,7 +5414,7 @@ private:
         using X = typename decltype(detail::reflection::path_result<T, T, Path, 1, Verified>())::type;
         std::array<std::size_t, sizeof...(Index)> const i{static_cast<std::size_t>(indexes)...};
         return detail::read_with_new_budget(
-            encoded, [&i](detail::cursor message, detail::budget &work) -> std::expected<X, error> {
+            encoded, [&i](detail::cursor message, detail::budget &work) -> expected<X> {
                 auto const dir = detail::reflection::read_directory<T, D>(message);
                 if (!dir) [[unlikely]]
                     return std::unexpected(
@@ -5410,7 +5423,7 @@ private:
                 detail::fixed<detail::reflection::least_size_of<T, D>()> start;
                 if (!message.peek(start)) [[unlikely]]
                     return std::unexpected(error::too_little_data);
-                std::expected<X, error> read = detail::reflection::walk_path<T, T, Path, 1, Verified, true>(
+                expected<X> read = detail::reflection::walk_path<T, T, Path, 1, Verified, true>(
                     message, work,
                     start.template part<detail::reflection::root_at<T, D>(), detail::reflection::fixed_size<T, T>()>(),
                     *dir, 0, i);
@@ -5423,7 +5436,7 @@ private:
     }
 
     template <bool Verified, detail::description_place D, owning_range_of_bytes Encoded>
-    CBOR_ALWAYS_INLINE static std::expected<accessor<T, Verified>, error> path_with_owner(std::shared_ptr<Encoded const> encoded)
+    CBOR_ALWAYS_INLINE static expected<accessor<T, Verified>> path_with_owner(std::shared_ptr<Encoded const> encoded)
     {
         detail::validity::throw_logic_error_if_null(encoded,
                                                     "cbor::schema::view: the encoded data item is null");
@@ -5432,13 +5445,13 @@ private:
     }
 
     template <bool Verified, detail::description_place D>
-    CBOR_ALWAYS_INLINE static std::expected<accessor<T, Verified>, error> path_with_owner(std::shared_ptr<void const> owner, std::string_view const encoded)
+    CBOR_ALWAYS_INLINE static expected<accessor<T, Verified>> path_with_owner(std::shared_ptr<void const> owner, std::string_view const encoded)
     {
         detail::validity::throw_logic_error_if_empty(
             owner, "cbor::schema::view: the owner of the encoded data item is empty");
         return detail::read_with_new_budget(
             encoded,
-            [&owner](detail::cursor message, detail::budget &work) -> std::expected<accessor<T, Verified>, error> {
+            [&owner](detail::cursor message, detail::budget &work) -> expected<accessor<T, Verified>> {
                 auto const dir = detail::reflection::read_directory<T, D>(message);
                 if (!dir) [[unlikely]]
                     return std::unexpected(
@@ -5455,14 +5468,14 @@ private:
     }
 
     template <bool Verified, detail::description_place D, owning_range_of_bytes Encoded>
-    static std::expected<ref<T>, error> decode_with_owner(Encoded &&encoded)
+    static expected<ref<T>> decode_with_owner(Encoded &&encoded)
     {
         auto owner = std::make_shared<Encoded const>(std::move(encoded));
         return decode_with_owner<Verified, D>(std::move(owner));
     }
 
     template <bool Verified, detail::description_place D, owning_range_of_bytes Encoded>
-    static std::expected<ref<T>, error> decode_with_owner(std::shared_ptr<Encoded const> encoded)
+    static expected<ref<T>> decode_with_owner(std::shared_ptr<Encoded const> encoded)
     {
         detail::validity::throw_logic_error_if_null(encoded,
                                                     "cbor::schema::decode: the encoded data item is null");
@@ -5471,7 +5484,7 @@ private:
     }
 
     template <bool Verified, detail::description_place D>
-    static std::expected<ref<T>, error> decode_with_owner(std::shared_ptr<void const> owner, std::string_view const encoded)
+    static expected<ref<T>> decode_with_owner(std::shared_ptr<void const> owner, std::string_view const encoded)
     {
         if constexpr (std::is_default_constructible_v<T>) {
             return decode_with_owner<Verified, D>(std::move(owner), encoded, T{});
@@ -5486,7 +5499,7 @@ private:
     }
 
     template <bool Verified, detail::description_place D, owning_range_of_bytes Encoded>
-    static std::expected<ref<T>, error> decode_with_owner(std::shared_ptr<Encoded const> encoded, T &&target)
+    static expected<ref<T>> decode_with_owner(std::shared_ptr<Encoded const> encoded, T &&target)
     {
         detail::validity::throw_logic_error_if_null(encoded,
                                                     "cbor::schema::decode: the encoded data item is null");
@@ -5495,7 +5508,7 @@ private:
     }
 
     template <bool Verified, detail::description_place D>
-    static std::expected<ref<T>, error> decode_with_owner(std::shared_ptr<void const> owner,
+    static expected<ref<T>> decode_with_owner(std::shared_ptr<void const> owner,
                                                          std::string_view const encoded, T &&target)
     {
         detail::validity::throw_logic_error_if_empty(
@@ -5572,10 +5585,10 @@ public:
      */
     template <owning_range_of_bytes Encoded>
         requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>())
-    CBOR_ALWAYS_INLINE static result<typename schema<T>::template accessor<T, true>> adopt(Encoded &&encoded)
+    CBOR_ALWAYS_INLINE static expected<typename schema<T>::template accessor<T, true>> adopt(Encoded &&encoded)
     {
-        return result<typename schema<T>::template accessor<T, true>>(schema<T>::template path_with_owner<true, detail::description_place::apart>(
-            std::make_shared<Encoded const>(std::move(encoded))));
+        return schema<T>::template path_with_owner<true, detail::description_place::apart>(
+            std::make_shared<Encoded const>(std::move(encoded)));
     }
 
     /**
@@ -5583,9 +5596,9 @@ public:
      */
     template <owning_range_of_bytes Encoded>
         requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>())
-    CBOR_ALWAYS_INLINE static result<typename schema<T>::template accessor<T, true>> view(std::shared_ptr<Encoded const> encoded)
+    CBOR_ALWAYS_INLINE static expected<typename schema<T>::template accessor<T, true>> view(std::shared_ptr<Encoded const> encoded)
     {
-        return result<typename schema<T>::template accessor<T, true>>(schema<T>::template path_with_owner<true, detail::description_place::apart>(std::move(encoded)));
+        return schema<T>::template path_with_owner<true, detail::description_place::apart>(std::move(encoded));
     }
 
     /**
@@ -5594,10 +5607,10 @@ public:
      */
     template <borrowed_range_of_bytes Encoded>
         requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>())
-    CBOR_ALWAYS_INLINE static result<typename schema<T>::template accessor<T, true>> view(std::shared_ptr<void const> owner, Encoded const &encoded)
+    CBOR_ALWAYS_INLINE static expected<typename schema<T>::template accessor<T, true>> view(std::shared_ptr<void const> owner, Encoded const &encoded)
     {
-        return result<typename schema<T>::template accessor<T, true>>(schema<T>::template path_with_owner<true, detail::description_place::apart>(
-            std::move(owner), detail::chars_of(encoded)));
+        return schema<T>::template path_with_owner<true, detail::description_place::apart>(
+            std::move(owner), detail::chars_of(encoded));
     }
 
     /**
@@ -5609,8 +5622,7 @@ public:
                  schema<T>::template value_holds_no_view<typename decltype(detail::reflection::path_result<T, T, Path, 1>())::type>)
     CBOR_ALWAYS_INLINE static auto at_path(std::string_view const encoded, Index const... indexes)
     {
-        auto read = schema<T>::template at_path_with_directory<Path, true, detail::description_place::apart>(encoded, indexes...);
-        return result<typename decltype(read)::value_type>(std::move(read));
+        return schema<T>::template at_path_with_directory<Path, true, detail::description_place::apart>(encoded, indexes...);
     }
 
     /**
@@ -5618,9 +5630,9 @@ public:
      */
     template <owning_range_of_bytes Encoded>
         requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>())
-    static result<ref<T>> decode(Encoded &&encoded)
+    static expected<ref<T>> decode(Encoded &&encoded)
     {
-        return result<ref<T>>(schema<T>::template decode_with_owner<true, detail::description_place::apart>(std::move(encoded)));
+        return schema<T>::template decode_with_owner<true, detail::description_place::apart>(std::move(encoded));
     }
 
     /**
@@ -5628,9 +5640,9 @@ public:
      */
     template <owning_range_of_bytes Encoded>
         requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>())
-    static result<ref<T>> decode(std::shared_ptr<Encoded const> encoded)
+    static expected<ref<T>> decode(std::shared_ptr<Encoded const> encoded)
     {
-        return result<ref<T>>(schema<T>::template decode_with_owner<true, detail::description_place::apart>(std::move(encoded)));
+        return schema<T>::template decode_with_owner<true, detail::description_place::apart>(std::move(encoded));
     }
 
     /**
@@ -5638,9 +5650,9 @@ public:
      */
     template <owning_range_of_bytes Encoded>
         requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>() && std::is_default_constructible_v<T>)
-    static result<ref<T>> decode(std::shared_ptr<Encoded const> encoded, T &&target)
+    static expected<ref<T>> decode(std::shared_ptr<Encoded const> encoded, T &&target)
     {
-        return result<ref<T>>(schema<T>::template decode_with_owner<true, detail::description_place::apart>(std::move(encoded), std::move(target)));
+        return schema<T>::template decode_with_owner<true, detail::description_place::apart>(std::move(encoded), std::move(target));
     }
 
     /**
@@ -5648,10 +5660,10 @@ public:
      */
     template <borrowed_range_of_bytes Encoded>
         requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>())
-    static result<ref<T>> decode(std::shared_ptr<void const> owner, Encoded const &encoded)
+    static expected<ref<T>> decode(std::shared_ptr<void const> owner, Encoded const &encoded)
     {
-        return result<ref<T>>(schema<T>::template decode_with_owner<true, detail::description_place::apart>(
-            std::move(owner), detail::chars_of(encoded)));
+        return schema<T>::template decode_with_owner<true, detail::description_place::apart>(
+            std::move(owner), detail::chars_of(encoded));
     }
 
     /**
@@ -5659,10 +5671,10 @@ public:
      */
     template <borrowed_range_of_bytes Encoded>
         requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>() && std::is_default_constructible_v<T>)
-    static result<ref<T>> decode(std::shared_ptr<void const> owner, Encoded const &encoded, T &&target)
+    static expected<ref<T>> decode(std::shared_ptr<void const> owner, Encoded const &encoded, T &&target)
     {
-        return result<ref<T>>(schema<T>::template decode_with_owner<true, detail::description_place::apart>(
-            std::move(owner), detail::chars_of(encoded), std::move(target)));
+        return schema<T>::template decode_with_owner<true, detail::description_place::apart>(
+            std::move(owner), detail::chars_of(encoded), std::move(target));
     }
 
     /**
@@ -5670,10 +5682,10 @@ public:
      */
     template <owning_range_of_bytes Encoded>
         requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>())
-    CBOR_ALWAYS_INLINE static result<typename schema<T>::template accessor<T, false>> unverified_adopt(Encoded &&encoded)
+    CBOR_ALWAYS_INLINE static expected<typename schema<T>::template accessor<T, false>> unverified_adopt(Encoded &&encoded)
     {
-        return result<typename schema<T>::template accessor<T, false>>(schema<T>::template path_with_owner<false, detail::description_place::apart>(
-            std::make_shared<Encoded const>(std::move(encoded))));
+        return schema<T>::template path_with_owner<false, detail::description_place::apart>(
+            std::make_shared<Encoded const>(std::move(encoded)));
     }
 
     /**
@@ -5681,9 +5693,9 @@ public:
      */
     template <owning_range_of_bytes Encoded>
         requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>())
-    CBOR_ALWAYS_INLINE static result<typename schema<T>::template accessor<T, false>> unverified_view(std::shared_ptr<Encoded const> encoded)
+    CBOR_ALWAYS_INLINE static expected<typename schema<T>::template accessor<T, false>> unverified_view(std::shared_ptr<Encoded const> encoded)
     {
-        return result<typename schema<T>::template accessor<T, false>>(schema<T>::template path_with_owner<false, detail::description_place::apart>(std::move(encoded)));
+        return schema<T>::template path_with_owner<false, detail::description_place::apart>(std::move(encoded));
     }
 
     /**
@@ -5692,10 +5704,10 @@ public:
      */
     template <borrowed_range_of_bytes Encoded>
         requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>())
-    CBOR_ALWAYS_INLINE static result<typename schema<T>::template accessor<T, false>> unverified_view(std::shared_ptr<void const> owner, Encoded const &encoded)
+    CBOR_ALWAYS_INLINE static expected<typename schema<T>::template accessor<T, false>> unverified_view(std::shared_ptr<void const> owner, Encoded const &encoded)
     {
-        return result<typename schema<T>::template accessor<T, false>>(schema<T>::template path_with_owner<false, detail::description_place::apart>(
-            std::move(owner), detail::chars_of(encoded)));
+        return schema<T>::template path_with_owner<false, detail::description_place::apart>(
+            std::move(owner), detail::chars_of(encoded));
     }
 
     /**
@@ -5708,8 +5720,7 @@ public:
                  schema<T>::template value_holds_no_view<typename decltype(detail::reflection::path_result<T, T, Path, 1>())::type>)
     CBOR_ALWAYS_INLINE static auto unverified_at_path(std::string_view const encoded, Index const... indexes)
     {
-        auto read = schema<T>::template at_path_with_directory<Path, false, detail::description_place::apart>(encoded, indexes...);
-        return result<typename decltype(read)::value_type>(std::move(read));
+        return schema<T>::template at_path_with_directory<Path, false, detail::description_place::apart>(encoded, indexes...);
     }
 
     /**
@@ -5717,9 +5728,9 @@ public:
      */
     template <owning_range_of_bytes Encoded>
         requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>())
-    static result<ref<T>> unverified_decode(Encoded &&encoded)
+    static expected<ref<T>> unverified_decode(Encoded &&encoded)
     {
-        return result<ref<T>>(schema<T>::template decode_with_owner<false, detail::description_place::apart>(std::move(encoded)));
+        return schema<T>::template decode_with_owner<false, detail::description_place::apart>(std::move(encoded));
     }
 
     /**
@@ -5727,9 +5738,9 @@ public:
      */
     template <owning_range_of_bytes Encoded>
         requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>())
-    static result<ref<T>> unverified_decode(std::shared_ptr<Encoded const> encoded)
+    static expected<ref<T>> unverified_decode(std::shared_ptr<Encoded const> encoded)
     {
-        return result<ref<T>>(schema<T>::template decode_with_owner<false, detail::description_place::apart>(std::move(encoded)));
+        return schema<T>::template decode_with_owner<false, detail::description_place::apart>(std::move(encoded));
     }
 
     /**
@@ -5738,9 +5749,9 @@ public:
      */
     template <owning_range_of_bytes Encoded>
         requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>() && std::is_default_constructible_v<T>)
-    static result<ref<T>> unverified_decode(std::shared_ptr<Encoded const> encoded, T &&target)
+    static expected<ref<T>> unverified_decode(std::shared_ptr<Encoded const> encoded, T &&target)
     {
-        return result<ref<T>>(schema<T>::template decode_with_owner<false, detail::description_place::apart>(std::move(encoded), std::move(target)));
+        return schema<T>::template decode_with_owner<false, detail::description_place::apart>(std::move(encoded), std::move(target));
     }
 
     /**
@@ -5749,10 +5760,10 @@ public:
      */
     template <borrowed_range_of_bytes Encoded>
         requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>())
-    static result<ref<T>> unverified_decode(std::shared_ptr<void const> owner, Encoded const &encoded)
+    static expected<ref<T>> unverified_decode(std::shared_ptr<void const> owner, Encoded const &encoded)
     {
-        return result<ref<T>>(schema<T>::template decode_with_owner<false, detail::description_place::apart>(
-            std::move(owner), detail::chars_of(encoded)));
+        return schema<T>::template decode_with_owner<false, detail::description_place::apart>(
+            std::move(owner), detail::chars_of(encoded));
     }
 
     /**
@@ -5761,10 +5772,10 @@ public:
      */
     template <borrowed_range_of_bytes Encoded>
         requires(has_describe_members<std::remove_cv_t<T>> && tags_registered<T>() && std::is_default_constructible_v<T>)
-    static result<ref<T>> unverified_decode(std::shared_ptr<void const> owner, Encoded const &encoded, T &&target)
+    static expected<ref<T>> unverified_decode(std::shared_ptr<void const> owner, Encoded const &encoded, T &&target)
     {
-        return result<ref<T>>(schema<T>::template decode_with_owner<false, detail::description_place::apart>(
-            std::move(owner), detail::chars_of(encoded), std::move(target)));
+        return schema<T>::template decode_with_owner<false, detail::description_place::apart>(
+            std::move(owner), detail::chars_of(encoded), std::move(target));
     }
 
     /**

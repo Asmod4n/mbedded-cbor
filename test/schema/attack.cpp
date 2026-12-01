@@ -160,8 +160,8 @@ TEST_CASE("attack: no text result outlives its bytes")
 {
     std::string const bytes = *form<probe>::encode(sample_probe);
     using A = form<probe>::accessor<>;
-    CHECK(std::same_as<decltype(std::declval<A const &>().at_path<"@.text">()), cbor::result<std::string_view>>);
-    CHECK(std::same_as<decltype(std::declval<A const &>().at_path<"@.code">()), cbor::result<std::string_view>>);
+    CHECK(std::same_as<decltype(std::declval<A const &>().at_path<"@.text">()), cbor::expected<std::string_view>>);
+    CHECK(std::same_as<decltype(std::declval<A const &>().at_path<"@.code">()), cbor::expected<std::string_view>>);
     CHECK(path_reads<probe, "$.text">);
     CHECK_FALSE(temporary_reads<A, "$.text">);
     CHECK_FALSE(temporary_reads<form<probe>::accessor<tire>, "@.diameter">);

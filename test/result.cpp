@@ -826,6 +826,8 @@ TEST_CASE("result: cbor::sequence and cbor::sequence_reader::next give a result"
 // A temporary result of the group gives only a value that holds nothing of it: a number or a write by value; the
 // opening of a message, a view of a typed array and its parts, the tree of a lazy and the opening of a lazy do not
 // compile on a temporary.
+// A read of cbor::schema, cbor::static_dictionary and cbor::typed_array_view gives a cbor::expected, and a
+// cbor::expected keeps each of these rules of a cbor::result.
 TEST_CASE("result: a temporary result of schema, static_dictionary, typed_array_view or lazy::adopt gives only a value")
 {
     CHECK(deref_of_named<route_root>);
@@ -852,7 +854,8 @@ TEST_CASE("result: a temporary result of schema, static_dictionary, typed_array_
 }
 
 // Each public member of cbor::schema, cbor::static_dictionary and their accessors that gives a result is called here,
-// for a value and for an error. These classes and cbor::typed_array_view are the friends of the group.
+// for a value and for an error. A read gives a cbor::expected and an encode gives a cbor::result. These classes and
+// cbor::typed_array_view are the friends of both.
 TEST_CASE("result: cbor::schema and its accessors give a result")
 {
     using form = cbor::schema<route>;

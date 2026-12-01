@@ -229,7 +229,7 @@ TEST_CASE("decode: an error is read as a value")
 // the caller would read freed memory, and the address sanitizer reports that read.
 TEST_CASE("decode: the views of the result outlive the bytes of the caller")
 {
-    cbor::result<cbor::ref<ticket>> const t = form<ticket>::decode(build_ticket_message());
+    cbor::expected<cbor::ref<ticket>> const t = form<ticket>::decode(build_ticket_message());
     REQUIRE(t.has_value());
     CHECK_EQ((*t)->holder, sample_ticket.holder);
     REQUIRE_EQ((*t)->seats.size(), 2u);
