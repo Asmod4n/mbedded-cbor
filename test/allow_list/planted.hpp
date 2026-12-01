@@ -1,6 +1,7 @@
 // A header with faults that the allow list test must find. It is never a part of the library. run.sh puts it
 // on a list of ported headers and passes only when check.py refuses each fault. The faults are the ones that a
-// test on tokens does not see: none of them holds a pointer step or a cast in its text.
+// test on tokens does not see: none of them holds a pointer step in its text. The one cast of C stands in a template
+// with an argument of an enum type, where clang writes the argument as a cast of C too.
 #pragma once
 
 #include <cstddef>
@@ -38,6 +39,20 @@ auto subscript_through_a_dependent_type(View const view, std::size_t const index
 inline char instance_of_the_subscript(std::string_view const text, std::size_t const index)
 {
     return subscript_through_a_dependent_type(text, index);
+}
+
+// A cast of C in a template that takes an enum: the cast of the text is a fault, and the argument is not.
+enum class width : unsigned char { narrow, wide };
+
+template <width W>
+std::size_t cast_of_c_beside_an_enum_argument(double const value)
+{
+    return (std::size_t)value + (W == width::wide ? 1 : 0);
+}
+
+inline std::size_t instance_of_the_cast_of_c(double const value)
+{
+    return cast_of_c_beside_an_enum_argument<width::wide>(value);
 }
 
 // A range adaptor steps over bytes with no comparison.

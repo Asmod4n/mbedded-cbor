@@ -3,6 +3,7 @@
 #include <cbor/decode.hpp>
 #include <cbor/item.hpp>
 #include <cbor/item_size.hpp>
+#include <cbor/schema.hpp>
 #include <cbor/sequence.hpp>
 #include <cbor/structs.hpp>
 
@@ -177,4 +178,225 @@ std::size_t every_public_read_of_structs(std::string_view const encoded)
     values += read_cycles::decode_cycles(owner).has_value();
     values += read_cycles::decode_cycles(bytes, std::string_view(*owner)).has_value();
     return values;
+}
+
+// The types that cbor::schema reads and writes in this unit: a struct with a number of each width, a text, a fixed
+// text, bytes, a fixed array, an optional, a list of records, a list of numbers, a list of fixed structs, a map and
+// a variant.
+namespace unit
+{
+
+struct point {
+    std::int16_t x;
+    std::int16_t y;
+    std::array<std::uint8_t, 2> shade;
+};
+
+struct wheel {
+    std::uint16_t diameter;
+    float pressure;
+    bool winter;
+    std::string maker;
+    std::vector<point> bolts;
+};
+
+struct car {
+    std::string make;
+    std::int32_t balance;
+    std::int64_t big;
+    double precise;
+    bool flag;
+    char code[4];
+    std::vector<std::uint8_t> blob;
+    std::array<std::uint8_t, 4> digest;
+    std::array<wheel, 2> spare;
+    std::vector<wheel> wheels;
+    std::vector<std::uint32_t> numbers;
+    std::vector<point> points;
+    std::optional<std::uint8_t> owner;
+    std::optional<wheel> fifth;
+    std::map<std::uint16_t, std::string> owners;
+    std::variant<bool, std::int32_t, std::string, wheel> label;
+};
+
+}
+
+CBOR_DEFINE_TYPE_MEMBERS(unit::point, cbor::tag{1600}, x, y, shade);
+CBOR_DEFINE_TYPE_MEMBERS(unit::wheel, cbor::tag{1601}, diameter, pressure, winter, maker, bolts);
+CBOR_DEFINE_TYPE_MEMBERS(unit::car, cbor::tag{1602}, make, balance, big, precise, flag, code, blob, digest, spare,
+                         wheels, numbers, points, owner, fifth, owners, label);
+
+namespace
+{
+
+template <class Range>
+std::size_t every_iterator_of(Range const &range)
+{
+    std::size_t steps = static_cast<std::size_t>(range.end() - range.begin()) +
+                        static_cast<std::size_t>(range.cend() - range.cbegin()) +
+                        static_cast<std::size_t>(range.rend() - range.rbegin()) +
+                        static_cast<std::size_t>(range.crend() - range.crbegin());
+    auto at = range.begin();
+    if (at != range.end()) {
+        static_cast<void>(*at);
+        static_cast<void>(at[0]);
+        ++at;
+        at++;
+        --at;
+        at--;
+        at += 1;
+        at -= 1;
+        steps += (at + 1 > at) + (1 + at >= at) + (at - 1 < at) + (at <= at) + (at == at);
+    }
+    return steps;
+}
+
+template <class Numbers>
+std::size_t every_public_read_of_a_typed_array_view(Numbers const &numbers)
+{
+    std::size_t values = numbers.size() + numbers.empty() + every_iterator_of(numbers);
+    if (!numbers.empty())
+        values += numbers.front() + numbers.back() + numbers[0];
+    values += numbers.at(0).value_or(0);
+    values += numbers.first(1).has_value() + numbers.last(1).has_value();
+    values += Numbers(numbers).first(1).has_value() + Numbers(numbers).last(1).has_value();
+    Numbers copy = numbers;
+    Numbers moved = std::move(copy);
+    copy = moved;
+    moved = std::move(copy);
+    return values + moved.size();
+}
+
+template <class Root>
+std::size_t every_public_read_of_an_accessor(Root const &root)
+{
+    std::size_t values = root.template at_path<"$.make">().value_or(std::string_view()).size();
+    values += static_cast<std::size_t>(root.template at_path<"@.balance">().value_or(0));
+    values += static_cast<std::size_t>(root.template at_path<"$.big">().value_or(0));
+    values += static_cast<std::size_t>(root.template at_path<"$.precise">().value_or(0));
+    values += root.template at_path<"$.flag">().value_or(false);
+    values += root.template at_path<"$.code">().value_or(std::string_view()).size();
+    values += root.template at_path<"$.blob">().value_or(std::string_view()).size();
+    values += root.template at_path<"$.blob[1]">().value_or(0);
+    values += root.template at_path<"$.blob[]">(0u).value_or(0);
+    values += root.template at_path<"$.digest[1]">().value_or(0);
+    values += root.template at_path<"$.digest[]">(0u).value_or(0);
+    values += root.template at_path<"$.spare[1].diameter">().value_or(0);
+    values += static_cast<std::size_t>(root.template at_path<"$.spare[].pressure">(0u).value_or(0));
+    values += root.template at_path<"$.spare[0]">().has_value();
+    values += root.template at_path<"$.numbers[2]">().value_or(0);
+    values += root.template at_path<"$.numbers[]">(0u).value_or(0);
+    values += static_cast<std::size_t>(root.template at_path<"$.points[0].x">().value_or(0));
+    values += root.template at_path<"$.points[].shade[1]">(0u).value_or(0);
+    values += root.template at_path<"$.points[0].shade[]">(0u).value_or(0);
+    values += root.template at_path<"$.wheels[0].maker">().value_or(std::string_view()).size();
+    values += root.template at_path<"$.wheels[].winter">(0u).value_or(false);
+    values += root.template at_path<"$.wheels[0].bolts[0].y">().has_value();
+    values += root.template at_path<"$.owner">().value_or(std::optional<std::uint8_t>()).value_or(0);
+    if (auto const fifth = root.template at_path<"$.fifth">(); fifth && *fifth)
+        values += (*fifth)->template at_path<"@.diameter">().value_or(0);
+    if (auto const owners = root.template at_path<"$.owners">())
+        values += owners->size();
+    if (auto const wheels = root.template at_path<"$.wheels">()) {
+        values += wheels->size() + every_iterator_of(*wheels);
+        values += wheels->template at_path<"@[0].diameter">().value_or(0);
+        values += wheels->template at_path<"$.flag">().value_or(false);
+        if (auto const wheel = wheels->template at_path<"@[]">(0u))
+            values += wheel->template at_path<"@.maker">().value_or(std::string_view()).size();
+        wheels->for_each([&values](auto const &wheel) {
+            values += wheel.template at_path<"@.diameter">().value_or(0);
+            values += wheel.template at_path<"@.maker">().value_or(std::string_view()).size();
+            values += wheel.template at_path<"$.flag">().value_or(false);
+            if (auto const bolts = wheel.template at_path<"@.bolts">()) {
+                values += bolts->size();
+                bolts->for_each([&values](auto const &bolt) {
+                    values += static_cast<std::size_t>(bolt.template at_path<"@.x">().value_or(0));
+                });
+            }
+        });
+    }
+    if (auto const numbers = root.template at_path<"$.numbers">()) {
+        values += numbers->size();
+        values += numbers->template at_path<"@[1]">().value_or(0);
+        values += numbers->template at_path<"@[]">(0u).value_or(0);
+    }
+    if (auto const numbers = root.template view<"$.numbers">())
+        values += every_public_read_of_a_typed_array_view(*numbers);
+    if (auto const points = root.template at_path<"$.points">()) {
+        values += points->size() + every_iterator_of(*points);
+        values += static_cast<std::size_t>(points->template at_path<"@[0].x">().value_or(0));
+        if (auto const second = points->template at_path<"@[]">(1u)) {
+            values += static_cast<std::size_t>(second->template at_path<"@.y">().value_or(0));
+            values += second->template at_path<"@.shade[1]">().value_or(0);
+            values += second->template at_path<"$.flag">().value_or(false);
+        }
+        points->for_each([&values](auto const &dot) {
+            values += static_cast<std::size_t>(dot.template at_path<"@.y">().value_or(0));
+            values += dot.template at_path<"$.flag">().value_or(false);
+        });
+    }
+    if (auto const label = root.template at_path<"$.label">()) {
+        values += label->index();
+        values += label->template get<bool>().value_or(false);
+        values += static_cast<std::size_t>(label->template get<std::int32_t>().value_or(0));
+        values += label->template get<std::string>().value_or(std::string_view()).size();
+        if (auto const wheel = label->template get<unit::wheel>())
+            values += wheel->template at_path<"@.diameter">().value_or(0);
+        auto copy = *label;
+        auto moved = std::move(copy);
+        copy = moved;
+        moved = std::move(copy);
+        values += moved.index();
+    }
+    Root copy = root;
+    Root moved = std::move(copy);
+    copy = moved;
+    moved = std::move(copy);
+    return values + moved.template at_path<"$.flag">().value_or(false);
+}
+
+template <class Form>
+std::size_t every_public_form_of(std::string_view const encoded)
+{
+    auto const owner = std::make_shared<std::string const>(encoded);
+    std::shared_ptr<void const> const bytes = owner;
+    std::size_t values = Form::decode(std::string(encoded)).has_value();
+    values += Form::decode(owner).has_value();
+    values += Form::decode(owner, unit::car{}).has_value();
+    values += Form::decode(bytes, std::string_view(*owner)).has_value();
+    values += Form::decode(bytes, std::string_view(*owner), unit::car{}).has_value();
+    values += Form::unverified_decode(std::string(encoded)).has_value();
+    values += Form::unverified_decode(owner).has_value();
+    values += Form::unverified_decode(owner, unit::car{}).has_value();
+    values += Form::unverified_decode(bytes, std::string_view(*owner)).has_value();
+    values += Form::unverified_decode(bytes, std::string_view(*owner), unit::car{}).has_value();
+    if (auto const root = Form::adopt(std::string(encoded)))
+        values += every_public_read_of_an_accessor(*root);
+    if (auto const root = Form::unverified_adopt(std::string(encoded)))
+        values += every_public_read_of_an_accessor(*root);
+    values += Form::view(owner).has_value() + Form::view(bytes, std::string_view(*owner)).has_value();
+    values += Form::unverified_view(owner).has_value() +
+              Form::unverified_view(bytes, std::string_view(*owner)).has_value();
+    values += static_cast<std::size_t>(Form::template at_path<"$.balance">(encoded).value_or(0));
+    values += Form::template at_path<"$.wheels[].diameter">(encoded, 0u).value_or(0);
+    values += Form::template at_path<"$.numbers[1]">(encoded).value_or(0);
+    values += static_cast<std::size_t>(Form::template at_path<"$.points[0].x">(encoded).value_or(0));
+    values += Form::template at_path<"$.owner">(encoded).value_or(std::optional<std::uint8_t>()).value_or(0);
+    values += Form::template at_path<"$.digest[1]">(encoded).value_or(0);
+    values += static_cast<std::size_t>(Form::template unverified_at_path<"$.balance">(encoded).value_or(0));
+    values += Form::template unverified_at_path<"$.wheels[].diameter">(encoded, 0u).value_or(0);
+    if (auto const written = Form::encode(unit::car{}))
+        values += written->size();
+    std::string target;
+    values += Form::encode(target, unit::car{}).value_or(0);
+    return values;
+}
+
+}
+
+std::size_t every_public_form_of_schema(std::string_view const encoded)
+{
+    using form = cbor::schema<unit::car>;
+    return every_public_form_of<form>(encoded) + every_public_form_of<cbor::static_dictionary<unit::car>>(encoded) +
+           form::fixed_size() + form::description().size() + form::member_offset<&unit::car::balance>();
 }

@@ -21,14 +21,14 @@ allow_list)
 		> "$out/planted.json" 2> "$out/planted.log" || { cat "$out/planted.log"; exit 1; }
 	python3 -I $here/check.py "$out/planted.json" $here/ported_planted.txt /dev/null > "$out/planted.out"
 	[ $? = 1 ] || { echo "check.py did not fail on the planted faults"; exit 1; }
-	for fault in 'construct.const std::span' 'begin' 'remove_prefix' 'front' 'a subscript' 'operator\[\]' '_Drop'; do
+	for fault in 'construct.const std::span' 'begin' 'remove_prefix' 'front' 'a subscript' 'operator\[\]' '_Drop' 'a cast of C'; do
 		grep -q "FAULT.*$fault" "$out/planted.out" || { echo "check.py did not refuse the planted fault: $fault"; exit 1; }
 	done
 	echo "check.py refused each planted fault"
 	;;
 use_after_move)
 	checks="-checks=-*,bugprone-use-after-move"
-	"$tool" "$checks" '-warnings-as-errors=*' '-header-filter=include/cbor/(decode|item|item_size|sequence|structs)\.hpp' $here/unit.cpp \
+	"$tool" "$checks" '-warnings-as-errors=*' '-header-filter=include/cbor/(decode|item|item_size|schema|sequence|structs)\.hpp' $here/unit.cpp \
 		-- $flags > "$out/tidy.out" 2> "$out/tidy.log" || { cat "$out/tidy.out"; exit 1; }
 	"$tool" "$checks" '-warnings-as-errors=*' $here/stale.cpp -- $flags > "$out/stale.out" 2> "$out/stale.log"
 	[ $? != 0 ] && grep -q "'c' used after it was moved \[bugprone-use-after-move" "$out/stale.out" ||

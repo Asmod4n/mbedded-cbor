@@ -598,7 +598,7 @@ class reflection
             std::array<item_heads, sizeof...(K)> const all{item_heads_of<std::variant_alternative_t<K, V>>()...};
             for (std::size_t i = 0; i < all.size(); ++i)
                 for (std::size_t j = i + 1; j < all.size(); ++j)
-                    if (item_heads_overlap(all[i], all[j]))
+                    if (item_heads_overlap(all.at(i), all.at(j)))
                         return false;
             return true;
         }(std::make_index_sequence<std::variant_size_v<V>>{});
@@ -833,7 +833,7 @@ class reflection
     {
         std::array<std::size_t, N> order;
         std::iota(order.begin(), order.end(), std::size_t{0});
-        std::ranges::sort(order, [&](std::size_t const a, std::size_t const b) { return key_encoding_less(keys[a], keys[b]); });
+        std::ranges::sort(order, [&](std::size_t const a, std::size_t const b) { return key_encoding_less(keys.at(a), keys.at(b)); });
         return order;
     }
 
@@ -847,7 +847,7 @@ class reflection
     CBOR_ALWAYS_INLINE static constexpr void for_each_field(F &&f)
     {
         [&]<std::size_t... K>(std::index_sequence<K...>) {
-            (f(std::integral_constant<std::size_t, key_order<U>[K]>{}), ...);
+            (f(std::integral_constant<std::size_t, std::get<K>(key_order<U>)>{}), ...);
         }(std::make_index_sequence<describe::members_count<U>>{});
     }
 
@@ -1266,7 +1266,7 @@ class reflection
             return lists;
         else
             return collect_description_members<U, K + 1>(
-                collect_description_types<describe::member_t<U, key_order<U>[K]>>(lists));
+                collect_description_types<describe::member_t<U, std::get<K>(key_order<U>)>>(lists));
     }
 
     template <class V, std::size_t K, class Lists>
@@ -1509,7 +1509,7 @@ class reflection
         if constexpr (K == describe::members_count<U>)
             return types;
         else
-            return collect_record_members<U, K + 1>(collect_record_types<describe::member_t<U, key_order<U>[K]>>(types));
+            return collect_record_members<U, K + 1>(collect_record_types<describe::member_t<U, std::get<K>(key_order<U>)>>(types));
     }
 
     template <class V, std::size_t K, class Types>
@@ -2086,9 +2086,12 @@ class reflection
                 write_typed_array_element<L>(out.template subspan<at, sizeof(L)>(), static_cast<L>(describe::get<I>(value)));
             } else if constexpr (requires { fixed_length<M>::value; }) {
                 using L = fixed_leaf_t<std::remove_cv_t<typename fixed_length<M>::element>>;
-                for (std::size_t k = 0; k < fixed_length<M>::value; ++k)
+                std::size_t k = 0;
+                for (auto const &leaf : std::span(describe::get<I>(value))) {
                     write_typed_array_element<L>(out.subspan(at + k * sizeof(L)).template first<sizeof(L)>(),
-                                                 static_cast<L>(describe::get<I>(value)[k]));
+                                                 static_cast<L>(leaf));
+                    ++k;
+                }
             } else {
                 write_fixed_struct<M>(out.template subspan<at, fixed_width<M>()>(), describe::get<I>(value));
             }

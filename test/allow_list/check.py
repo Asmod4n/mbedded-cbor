@@ -5,7 +5,9 @@
 # core.hpp or in a ported header, or when the allow list holds its class, its name and its signature. A name
 # that depends on a template parameter passes when the allow list holds it. A subscript of a class passes when the
 # allow list holds it with the type of its container. A pointer step, a subscript of an array, a
-# cast that the allow list does not hold, a union, new, delete, goto and throw never pass.
+# cast that the allow list does not hold, a union, new, delete, goto and throw never pass. clang writes the value of
+# a template argument of an enum type as a cast of C under a SubstNonTypeTemplateParmExpr. No text holds that cast,
+# and it passes.
 # usage: python3 -I check.py <ast.json> <ported headers> <allow list> [--print]
 #   --print shows each key that the ported headers use and whether it passes; it is the way to write an entry.
 import json
@@ -153,6 +155,8 @@ def main():
             return
         kind = node.get("kind", "")
         place = "%s:%s" % (here, node["line of the allow list test"])
+        if kind == "CStyleCastExpr" and parents and parents[-1].get("kind") == "SubstNonTypeTemplateParmExpr":
+            return
         if kind in REFUSED_KINDS:
             faults.append("%s: %s" % (place, REFUSED_KINDS[kind]))
         elif kind in ("CXXRecordDecl", "RecordDecl") and node.get("tagUsed") == "union":
