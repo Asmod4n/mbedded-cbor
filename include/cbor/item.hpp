@@ -25,6 +25,7 @@
 #include <stdfloat>
 #endif
 
+#include "core.hpp"
 #include "error.hpp"
 #include "head.hpp"
 #include "padded_string.hpp"
@@ -508,11 +509,16 @@ private:
         return static_cast<std::size_t>(detail::dom::kind::high_of(node().m_tag));
     }
 
-    std::string_view text() const;
+    detail::bytes bytes_of_string() const;
+
+    std::string_view text() const
+    {
+        return bytes_of_string().text();
+    }
 
     std::span<std::byte const> bytes() const
     {
-        return std::as_bytes(std::span(text()));
+        return bytes_of_string().span();
     }
 
     std::size_t next() const
@@ -658,9 +664,13 @@ inline std::span<detail::dom::node const> item::descendants() const
     return std::span(owner->block.items).subspan(index, detail::dom::kind::width_of(node()));
 }
 
-inline std::string_view item::text() const
+inline detail::bytes item::bytes_of_string() const
 {
-    return detail::validity::checked_substr(owner->text, node().m_uni.ofs, length());
+    return detail::read_with_new_budget(
+        std::string_view(owner->text),
+        [first = node().m_uni.ofs, size = length()](detail::cursor c, detail::budget &) noexcept {
+            return std::move(c).skip(first).take(size).value;
+        });
 }
 
 inline item item::array_iterator::operator*() const

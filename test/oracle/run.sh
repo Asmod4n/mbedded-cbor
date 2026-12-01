@@ -2,14 +2,17 @@
 # Builds and runs the oracle of test/oracle in the container localhost/compiler: the library of this tree
 # against the library of commit 200bd3b0 over fuzz/corpus and over the test vectors. The new side builds with
 # ASan and UBSan, and the old side builds with no sanitizer, as the old code is not what the run checks.
-# Keeps its log and its inputs in the directory that it gets. usage: run.sh <output directory>
+# Keeps its log and its inputs in the directory that it gets. A worktree has no checkout of the submodule
+# test-vectors, so the second argument names the directory of the test vectors.
+# usage: run.sh <output directory> [directory of the test vectors]
 set -eu -o pipefail
 out=${1:?usage: run.sh <output directory>}
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=$(cd "$here/../.." && pwd)
+vectors=${2:-$repo/test-vectors}
 mkdir -p "$out/old" "$out/vectors"
 git -C "$repo" archive 200bd3b0 include | tar -x -C "$out/old"
-python3 -I - "$repo/test-vectors" "$out/vectors" <<'PY'
+python3 -I - "$vectors" "$out/vectors" <<'PY'
 import json, os, sys
 source, out = sys.argv[1:3]
 for name in ("appendix_a.json", "fail.json"):

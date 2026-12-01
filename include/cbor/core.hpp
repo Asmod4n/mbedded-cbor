@@ -128,6 +128,22 @@ public:
         return {reinterpret_cast<char const *>(first), size()};
     }
 
+    constexpr std::span<std::byte const> span() const noexcept
+    {
+        return {first, size()};
+    }
+
+    [[nodiscard]] constexpr bool big_endian(std::uint64_t &out) const noexcept
+    {
+        std::byte const *const significant = std::find_if(first, last, [](std::byte const b) { return b != std::byte{}; });
+        if (static_cast<std::size_t>(last - significant) > sizeof(std::uint64_t)) [[unlikely]]
+            return false;
+        out = 0;
+        std::for_each(significant, last,
+                      [&out](std::byte const b) { out = out << bits_per_byte | std::to_integer<std::uint64_t>(b); });
+        return true;
+    }
+
 private:
     constexpr bytes(std::byte const *const f, std::byte const *const l) noexcept : first{f}, last{l}
     {
@@ -485,7 +501,8 @@ static_assert(!std::is_constructible_v<fixed<head::widest_size>, std::span<std::
                   !std::is_constructible_v<budget, std::size_t>,
               "Only the core makes a block, a run of bytes, a cursor and a budget.");
 static_assert(noexcept(read_head(std::declval<cursor>())) && noexcept(std::declval<cursor>().take(std::uint64_t{})) &&
-                  noexcept(std::declval<cursor>().skip(std::uint64_t{})) && noexcept(cursor::fail(error::too_little_data)),
+                  noexcept(std::declval<cursor>().skip(std::uint64_t{})) && noexcept(cursor::fail(error::too_little_data)) &&
+                  noexcept(std::declval<cursor>().enter(std::uint64_t{})),
               "No read of the core throws.");
 
 }

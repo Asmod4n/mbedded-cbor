@@ -16,3 +16,13 @@ oracle::value_reading oracle::value_of_200bd3b0(std::size_t const kind, std::str
 {
     return kinds_of_read.at(kind).read(encoded);
 }
+
+oracle::tree_reading oracle::decode_of_200bd3b0(std::string_view const encoded)
+{
+    return read_decode(encoded);
+}
+
+oracle::tree_reading oracle::decode_cycles_of_200bd3b0(std::string_view const encoded)
+{
+    return read_decode_cycles(encoded);
+}

@@ -1,6 +1,7 @@
 // Reads every file of the directories that it gets, whole and cut at each length up to a bound, with
-// cbor::item_size and cbor::sequence of this tree and of commit 200bd3b0. Both succeed with equal sizes and
-// counts, or both fail with an error of the same class. A difference that is meant stands in
+// cbor::item_size, cbor::sequence, cbor::decode and cbor::decode_cycles of this tree and of commit 200bd3b0. Both
+// succeed with equal sizes, counts and values, or both fail with an error of the same class. A decode of both
+// gives the same error, not only the same class. A difference that is meant stands in
 // is_a_known_difference with its reason. The program prints each other difference and fails.
 // Reads every whole file with every kind of read of read.hpp too: the decode of cbor::structs and of cbor::schema
 // into a C++ value. Both libraries give the same error, or values that the encoder writes as the same bytes. A file
@@ -24,6 +25,9 @@ namespace
 // A file is also read cut at each length up to this bound: a cut head and a cut string take the reader near
 // the end of the input, which a whole file takes only at its last bytes.
 constexpr std::size_t longest_cut = 600;
+
+// A difference shows the text of a tree up to this length.
+constexpr std::size_t longest_text_shown = 200;
 
 // The classes of RFC 8949 Appendix F and of the limits: the input ends too early, the input is not
 // well-formed, the input is above a limit of the build. The exact error inside a class is reported apart.
@@ -53,7 +57,19 @@ bool is_a_known_difference(std::string_view, oracle::reading const &, oracle::re
     return false;
 }
 
+// The differences of a decode that are meant. One exists. The decoder of commit 200bd3b0 counted the content of
+// a tag as an item to come and did not compare the count with the bytes left; cbor::item_size of that commit did
+// compare. The read core keeps the count of the items to come under the bytes left for every head. So an input
+// that holds more open items than bytes after a tag, and a second fault after that tag, gave the second fault
+// before, and gives too_little_data now. Such an input never gave a value.
+bool is_a_known_difference(oracle::tree_reading const &now, oracle::tree_reading const &before)
+{
+    return !now.threw && !before.threw && now.error == static_cast<int>(cbor::error::too_little_data) &&
+           before.error != 0;
+}
+
 struct counts {
+    std::size_t decodes_with_a_known_difference;
     std::size_t inputs;
     std::size_t both_read;
     std::size_t both_failed;
@@ -133,6 +149,30 @@ void compare(std::string_view const name, std::size_t const length, std::string_
     bool const same_sequence = items_now.threw == items_before.threw && items_now.items == items_before.items &&
                                items_now.bytes == items_before.bytes &&
                                class_of(items_now.error) == class_of(items_before.error);
+    bool same_trees = true;
+    for (bool const cycles : {false, true}) {
+        oracle::tree_reading const tree_now = cycles ? read_decode_cycles(encoded) : read_decode(encoded);
+        oracle::tree_reading const tree_before =
+            cycles ? oracle::decode_cycles_of_200bd3b0(encoded) : oracle::decode_of_200bd3b0(encoded);
+        if (tree_now == tree_before && !tree_now.threw)
+            continue;
+        if (is_a_known_difference(tree_now, tree_before)) {
+            ++seen.decodes_with_a_known_difference;
+            continue;
+        }
+        same_trees = false;
+        std::println("DIFFERENCE {} cut at {}: {} now error {} threw {} edn error {} encode error {} text {:?}, "
+                     "before error {} threw {} edn error {} encode error {} text {:?}, the bytes of encode are {}",
+                     name, length, cycles ? "decode_cycles" : "decode", tree_now.error, tree_now.threw,
+                     tree_now.error_of_edn, tree_now.error_of_encode, tree_now.edn.substr(0, longest_text_shown),
+                     tree_before.error, tree_before.threw, tree_before.error_of_edn, tree_before.error_of_encode,
+                     tree_before.edn.substr(0, longest_text_shown),
+                     tree_now.encoded == tree_before.encoded ? "equal" : "not equal");
+    }
+    if (!same_trees) {
+        ++seen.differences;
+        return;
+    }
     if ((same_item && same_sequence && !now.threw && !items_now.threw) ||
         is_a_known_difference(encoded, now, before)) {
         seen.both_read += now.error == 0;
@@ -173,9 +213,9 @@ int main(int const argc, char const *const *const argv)
     }
     compare_the_message_of_each_kind(seen);
     std::println("oracle: {} files, {} inputs, both read {}, both failed {}, another error of one class {}, "
-                 "differences {}",
+                 "decodes with a known difference {}, differences {}",
                  files, seen.inputs, seen.both_read, seen.both_failed, seen.other_error_of_one_class,
-                 seen.differences);
+                 seen.decodes_with_a_known_difference, seen.differences);
     std::println("oracle of values: {} kinds of read, {} inputs, both gave a value {}, both gave an error {}, "
                  "differences {}",
                  kinds_of_read.size(), seen.value_inputs, seen.both_gave_a_value, seen.both_gave_an_error,

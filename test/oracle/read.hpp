@@ -1,6 +1,9 @@
 // The calls that the oracle compares, written once. old.cpp includes this file with the library of commit
 // 200bd3b0 behind the name cbor, and oracle.cpp includes it with the library of this tree. So both sides make
 // the same calls, and a difference comes from the library.
+#include <cbor/decode.hpp>
+#include <cbor/diagnostic_notation.hpp>
+#include <cbor/encode.hpp>
 #include <cbor/item_size.hpp>
 #include <cbor/schema.hpp>
 #include <cbor/sequence.hpp>
@@ -230,6 +233,44 @@ oracle::sequence_reading read_sequence(std::string_view const encoded)
         return read;
     } catch (std::exception const &) {
         return {0, 0, 0, true};
+    }
+}
+
+// Reads a tree that a decode gave into the two forms of its value.
+template <class Tree>
+oracle::tree_reading read_tree(Tree const &tree)
+{
+    if (!tree)
+        return {static_cast<int>(tree.error()), 0, 0, {}, {}, false};
+    oracle::tree_reading read{};
+    auto const edn = cbor::to_edn(*tree);
+    if (edn)
+        read.edn = *edn;
+    else
+        read.error_of_edn = static_cast<int>(edn.error());
+    auto const encoded = cbor::encode(*tree);
+    if (encoded)
+        read.encoded = *encoded;
+    else
+        read.error_of_encode = static_cast<int>(encoded.error());
+    return read;
+}
+
+oracle::tree_reading read_decode(std::string_view const encoded)
+{
+    try {
+        return read_tree(cbor::decode(encoded));
+    } catch (std::exception const &) {
+        return {0, 0, 0, {}, {}, true};
+    }
+}
+
+oracle::tree_reading read_decode_cycles(std::string_view const encoded)
+{
+    try {
+        return read_tree(cbor::decode_cycles(encoded));
+    } catch (std::exception const &) {
+        return {0, 0, 0, {}, {}, true};
     }
 }
 
