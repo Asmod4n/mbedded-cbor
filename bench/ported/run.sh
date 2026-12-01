@@ -3,6 +3,11 @@
 # The arms: "before" is include/ of commit 200bd3b0, the last commit before the read core, taken from git archive
 # in this run; "core" is include/ of this tree; "core_again" is the same source and flags as core, built a second
 # time (the A/A arm). Each arm is its own binary.
+# The group schema has more arms. "at_482a8f79", "at_4dddfaf6" and "at_a0df0b9c" are include/ of these commits, each
+# from git archive: the commit of the README that compares one field with FlatBuffers, the last commit that returned
+# std::expected from the reads of schema, and the last commit that returned cbor::result from them. In this group
+# each arm of a commit, "before" too, reads the message that the library of its commit wrote. "flatbuffers" and
+# "flatbuffers_verifier" read the FlatBuffers message of the same data, without and with the Verifier.
 # Holds /tmp/claude-0/bench.lock from the first build to the last run. Reads the gate from vmstat 1 and
 # ps --sort=-pcpu, never from the load average. Builds in the container localhost/compiler, compares the check of
 # the arms, runs each arm PASSES times in each round as the user nobody on all cpus but one, and writes one file
@@ -21,7 +26,18 @@ path) needs_carsales=1; sample_bytes=262144 ;;
 esac
 case $compiler in g++-16 | clang++-23) ;; *) echo "$usage" >&2; exit 2 ;; esac
 arms="before core core_again"
+arms_of_commits=""
+arms_of_flatbuffers=""
+rows=""
 BEFORE_COMMIT=200bd3b0
+PASSES=6
+if [ "$group" = schema ]; then
+	arms_of_commits="at_482a8f79 at_4dddfaf6 before at_a0df0b9c"
+	arms_of_flatbuffers="flatbuffers flatbuffers_verifier"
+	arms="at_482a8f79 at_4dddfaf6 before at_a0df0b9c core core_again $arms_of_flatbuffers"
+	rows="schema_decode schema_view_read schema_view_field schema_at_path"
+	PASSES=4
+fi
 
 EXPERIMENT_SECONDS=300
 SECONDS_AFTER_THE_RUNS=30
@@ -32,7 +48,6 @@ STEAL_LIMIT_PERCENT=3
 ROUNDS=${PORTED_ROUNDS:-8}
 LEAST_ROUNDS=7
 MOST_ATTEMPTS=12
-PASSES=6
 SAMPLES=10
 BYTES_PER_KIBIBYTE=1024
 image=localhost/compiler
@@ -47,9 +62,14 @@ flock 9
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 name=ported-$group-$compiler
 run=/tmp/claude-0/ported-bench/$name-$stamp
-mkdir -p "$run/before" "$run/made"
-chmod 777 "$run" "$run/made"
+mkdir -p "$run/before"
+chmod 777 "$run"
 git -C "$repo" archive "$BEFORE_COMMIT" include | tar -x -C "$run/before"
+for arm in $arms_of_commits; do
+	[ "$arm" = before ] && continue
+	mkdir -p "$run/$arm"
+	git -C "$repo" archive "${arm#at_}" include | tar -x -C "$run/$arm"
+done
 
 gate() {
 	local file=$1 busy
@@ -76,7 +96,9 @@ in_container() {
 	timeout -k 5 "$limit" podman run --rm --network none --user 65534:65534 --cap-add SYS_NICE \
 		--cpus=$(($(nproc) - 1)) -v "$run":/run-dir -v "$repo/include":/include:ro -v "$here":/ported:ro \
 		-v "$repo/bench/docs":/docs:ro -v "$repo/bench/cars.json":/cars.json:ro -v "$repo/cmake":/cmake:ro \
-		-e ARMS="$arms" -e GROUP="$group" -e NEEDS_CARSALES="$needs_carsales" \
+		-v "$repo/bench/carsales.fbs":/carsales.fbs:ro \
+		-e ARMS="$arms" -e ARMS_OF_COMMITS="$arms_of_commits" -e ARMS_OF_FLATBUFFERS="$arms_of_flatbuffers" \
+		-e ROWS="$rows" -e BUILDS_AT_A_TIME=$(($(nproc) - 1)) -e GROUP="$group" -e NEEDS_CARSALES="$needs_carsales" \
 		-e COMPILER="$compiler" -e ROUNDS="$ROUNDS" -e PASSES="$PASSES" -e LEAST_ROUNDS="$LEAST_ROUNDS" \
 		-e MOST_ATTEMPTS="$MOST_ATTEMPTS" -e STEAL_LIMIT_PERCENT="$STEAL_LIMIT_PERCENT" -e RUN_SECONDS="$3" \
 		-e PORTED_SAMPLES="$SAMPLES" -e PORTED_SAMPLE_BYTES="$sample_bytes" \
@@ -87,7 +109,7 @@ in_container() {
 level_three=$(cat /sys/devices/system/cpu/cpu0/cache/index3/size)
 level_three_bytes=$((${level_three%K} * BYTES_PER_KIBIBYTE))
 commit=$(git -C "$repo" rev-parse HEAD)
-[ -z "$(git -C "$repo" status --porcelain -- bench/ported bench/docs bench/cars.json include cmake)" ] || commit="$commit-dirty"
+[ -z "$(git -C "$repo" status --porcelain -- bench/ported bench/docs bench/cars.json bench/carsales.fbs include cmake)" ] || commit="$commit-dirty"
 
 gate "$run/gate-before-build"
 in_container build $((EXPERIMENT_SECONDS - (SECONDS - started))) 0
@@ -106,6 +128,9 @@ runs_ended=$SECONDS
 	echo "time=$stamp"
 	echo "group=$group"
 	echo "arms=$arms"
+	echo "arms_of_commits=$arms_of_commits"
+	echo "arms_of_flatbuffers=$arms_of_flatbuffers"
+	echo "rows=$rows"
 	echo "before_commit=$(git -C "$repo" rev-parse "$BEFORE_COMMIT")"
 	echo "transparent_hugepage=$(cat /sys/kernel/mm/transparent_hugepage/enabled)"
 	echo "compiler_command=$compiler"

@@ -1,10 +1,14 @@
 // Measures one public call of the library in each row, so that two commits of include/ are compared: the same
 // file is built once against each include directory. One build holds the rows of the groups that its defines
 // name: GROUP_SKIP (cbor::item_size), GROUP_DECODE (cbor::decode), GROUP_STRUCTS (cbor::structs<T>::decode),
-// GROUP_SCHEMA (cbor::schema<T>::decode, and cbor::schema<T>::view with a read of every member), GROUP_LAZY
-// (cbor::lazy::view, cbor::lazy::adopt, the reads of a lazy, and a walk that reads every element) and
-// GROUP_PATH (cbor::at_path with a filter and with one field). GROUP_MAKE builds the program that writes the
-// carsales messages from bench/cars.json: the CBOR of cbor::encode and the Packed CBOR of cbor::schema.
+// GROUP_SCHEMA (cbor::schema<T>::decode, cbor::schema<T>::view with a read of every member and with a read of one
+// field, and cbor::schema<T>::at_path over the bytes), GROUP_LAZY (cbor::lazy::view, cbor::lazy::adopt, the reads of
+// a lazy, and a walk that reads every element) and GROUP_PATH (cbor::at_path with a filter and with one field).
+// GROUP_SCHEMA_FLATBUFFERS holds the rows of GROUP_SCHEMA that read, made with FlatBuffers over the FlatBuffers
+// message of carsales; with FLATBUFFERS_VERIFIER each call runs the Verifier of FlatBuffers over the message first.
+// ONLY_ROW_<row> leaves one row of GROUP_SCHEMA in the build. GROUP_MAKE builds the program that writes the
+// carsales messages from bench/cars.json: the CBOR of cbor::encode and the Packed CBOR of cbor::schema; with
+// MAKE_ONLY_PACKED it writes the Packed CBOR only, and with MAKE_FLATBUFFERS it writes the FlatBuffers message.
 // A row is <call>/<message>/<hot|cold>. The hot row reads one copy of the message again and again. The cold row
 // reads copies that lie one after the other in a buffer of two level three caches, each copy once. One sample is
 // one timed pass over the messages of about PORTED_SAMPLE_BYTES bytes. A result that owns memory is kept until
@@ -18,6 +22,18 @@
 
 #if defined(GROUP_MAKE)
 #include <nlohmann/json.hpp>
+#endif
+
+#if defined(GROUP_SCHEMA_FLATBUFFERS) || defined(MAKE_FLATBUFFERS)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wnull-dereference"
+#if !defined(__clang__)
+#pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
+#endif
+#pragma GCC diagnostic ignored "-Warray-bounds"
+#include <carsales_generated.h>
+#include <flatbuffers/flatbuffers.h>
+#pragma GCC diagnostic pop
 #endif
 
 #include <algorithm>
@@ -158,6 +174,8 @@ using namespace std::string_view_literals;
 
 [[maybe_unused]] constexpr std::size_t widest_argument_size = 8;
 
+[[maybe_unused]] constexpr unsigned index_of_the_car_read = 500;
+
 [[maybe_unused]] double sum_of_bytes(std::string_view const s)
 {
     return double(std::transform_reduce(s.begin(), s.end(), std::uint64_t{0}, std::plus<>{},
@@ -231,6 +249,8 @@ std::string file_read(std::filesystem::path const &path)
 
 #if defined(GROUP_MAKE)
 
+[[maybe_unused]] constexpr std::size_t flatbuffers_alignment = 8;
+
 int make_carsales(std::filesystem::path const &cars_json, std::filesystem::path const &directory)
 {
     std::string const json_text = file_read(cars_json);
@@ -260,22 +280,52 @@ int make_carsales(std::filesystem::path const &cars_json, std::filesystem::path 
             car.wheels.push_back(Wheel{w["diameter"], w["airPressure"], w["snowTires"]});
         lot.cars.push_back(std::move(car));
     }
+#if defined(MAKE_FLATBUFFERS)
+    flatbuffers::FlatBufferBuilder builder;
+    std::vector<flatbuffers::Offset<fbcar::Car>> cars;
+    for (auto const &c : lot.cars) {
+        std::vector<fbcar::Wheel> wheels;
+        for (auto const &w : c.wheels)
+            wheels.emplace_back(w.diameter, w.airPressure, w.snowTires);
+        fbcar::Engine const engine(c.engine.horsepower, c.engine.cylinders, c.engine.cc, c.engine.usesGas,
+                                   c.engine.usesElectric);
+        cars.push_back(fbcar::CreateCar(builder, builder.CreateString(c.make.data(), c.make.size()),
+                                        builder.CreateString(c.model.data(), c.model.size()), c.color, c.seats,
+                                        c.doors, builder.CreateVectorOfStructs(wheels), c.length, c.width, c.height,
+                                        c.weight, &engine, c.fuelCapacity, c.fuelLevel, c.hasPowerWindows,
+                                        c.hasPowerSteering, c.hasCruiseControl, c.cupHolders, c.hasNavSystem));
+    }
+    builder.Finish(fbcar::CreateParkingLot(builder, builder.CreateVector(cars)));
+    std::string message(builder.GetSize(), '\0');
+    std::ranges::copy(builder.GetBufferSpan(), message.begin());
+    message.resize(message.size() + (flatbuffers_alignment - message.size() % flatbuffers_alignment) % flatbuffers_alignment);
+    std::ofstream(directory / "carsales_packed.flatbuffers", std::ios::binary) << message;
+    std::println("made carsales_packed bytes={} value={:.17g}", message.size(), sum_of_lot(lot));
+    std::println("made cc_of_car_500 value={:.17g}", double(lot.cars[index_of_the_car_read].engine.cc));
+    return EXIT_SUCCESS;
+#else
+#if !defined(MAKE_ONLY_PACKED)
     auto const plain = cbor::encode<ParkingLot>(lot);
-    auto const packed = cbor::schema<ParkingLot>::encode(lot);
-    if (!plain || !packed)
+    if (!plain)
         return EXIT_FAILURE;
     std::ofstream(directory / "carsales.cbor", std::ios::binary) << *plain;
-    std::ofstream(directory / "carsales_packed.cbor", std::ios::binary) << *packed;
     std::println("made carsales bytes={} value={:.17g}", plain->size(), sum_of_lot(lot));
+#endif
+    auto const packed = cbor::schema<ParkingLot>::encode(lot);
+    if (!packed)
+        return EXIT_FAILURE;
+    std::ofstream(directory / "carsales_packed.cbor", std::ios::binary) << *packed;
     std::println("made carsales_packed bytes={} value={:.17g}", packed->size(), sum_of_lot(lot));
-    std::println("made cc_of_car_500 value={:.17g}", double(lot.cars[500].engine.cc));
+    std::println("made cc_of_car_500 value={:.17g}", double(lot.cars[index_of_the_car_read].engine.cc));
     return EXIT_SUCCESS;
+#endif
 }
 
 #else
 
 constexpr int warm_up_calls = 5;
 constexpr std::size_t default_sample_bytes = std::size_t{1} << 20;
+[[maybe_unused]] constexpr std::size_t calls_of_a_short_read = std::size_t{1} << 14;
 constexpr std::size_t buffer_per_level_three = 2;
 constexpr std::size_t level_three_per_bytes_read = 2;
 
@@ -404,7 +454,7 @@ void warm_up_with(std::vector<Operand> &operands, Operation const &operation)
     call_on_each(operands, operation, results);
 }
 
-enum class rows_of_a_call { hot, hot_and_cold };
+enum class rows_of_a_call { hot, hot_and_cold, hot_of_many_calls };
 
 struct bench_setup {
     cold_copies cold;
@@ -422,7 +472,9 @@ void register_rows(bench_setup &setup, std::string const &call, input const &in,
                    Prepare const &prepare, Operation const &operation, Value const &value)
 {
     std::size_t const size = in.message.size();
-    std::size_t const calls = std::max<std::size_t>(1, setup.sample_bytes / size);
+    std::size_t const calls = rows == rows_of_a_call::hot_of_many_calls
+                                  ? calls_of_a_short_read
+                                  : std::max<std::size_t>(1, setup.sample_bytes / size);
     std::size_t const batch_bytes = calls * size;
     std::string const name = call + "/" + in.name;
     auto const hot_owner = std::make_shared<std::string const>(in.message + std::string(widest_argument_size, '\0'));
@@ -481,10 +533,11 @@ std::shared_ptr<input const> input_of(bench_setup &setup, std::string const &nam
     return setup.inputs.emplace_back(std::make_shared<input const>(name, std::move(message)));
 }
 
-std::shared_ptr<input const> input_of_file(bench_setup &setup, char const *const directory_variable, std::string const &name)
+std::shared_ptr<input const> input_of_file(bench_setup &setup, char const *const directory_variable, std::string const &name,
+                                           std::string_view const extension = ".cbor")
 {
     return input_of(setup, name,
-                    file_read(std::filesystem::path(environment_value(directory_variable)) / (name + ".cbor")));
+                    file_read(std::filesystem::path(environment_value(directory_variable)) / (name + std::string(extension))));
 }
 
 encoded_bytes bytes_as_they_are(encoded_bytes const &encoded)
@@ -574,16 +627,61 @@ void register_structs(bench_setup &setup)
 
 #if defined(GROUP_SCHEMA)
 
+#if !defined(ONLY_ROW_SCHEMA_DECODE) && !defined(ONLY_ROW_SCHEMA_VIEW_READ) && \
+    !defined(ONLY_ROW_SCHEMA_VIEW_FIELD) && !defined(ONLY_ROW_SCHEMA_AT_PATH)
+#define ONLY_ROW_SCHEMA_DECODE
+#define ONLY_ROW_SCHEMA_VIEW_READ
+#define ONLY_ROW_SCHEMA_VIEW_FIELD
+#define ONLY_ROW_SCHEMA_AT_PATH
+#endif
+
 using lot_schema = cbor::schema<ParkingLot>;
+
+// The call that opens a message is cbor::schema<T>::view; before commit dc97913d its name was path.
+template <class Schema>
+[[maybe_unused, gnu::always_inline]] inline auto view_of(encoded_bytes &encoded)
+{
+    if constexpr (requires { Schema::view(encoded.owner, encoded.message); })
+        return Schema::view(encoded.owner, encoded.message);
+    else
+        return Schema::path(encoded.owner, encoded.message);
+}
+
+#if defined(ONLY_ROW_SCHEMA_DECODE)
 
 [[gnu::noinline]] auto lot_of_schema(encoded_bytes &encoded)
 {
     return lot_schema::decode(encoded.owner, encoded.message);
 }
 
+#endif
+
+#if defined(ONLY_ROW_SCHEMA_VIEW_FIELD)
+
+[[gnu::noinline]] double cc_of_car_500_of_the_view(encoded_bytes &encoded)
+{
+    auto const opened = view_of<lot_schema>(encoded);
+    if (!opened) [[unlikely]]
+        std::abort();
+    return number_of(opened->template at_path<"$.cars[500].engine.cc">());
+}
+
+#endif
+
+#if defined(ONLY_ROW_SCHEMA_AT_PATH)
+
+[[gnu::noinline]] auto cc_of_car_500_of_the_bytes(encoded_bytes &encoded)
+{
+    return lot_schema::at_path<"$.cars[500].engine.cc">(encoded.message);
+}
+
+#endif
+
+#if defined(ONLY_ROW_SCHEMA_VIEW_READ)
+
 [[gnu::noinline]] double sum_of_every_member_of_the_view(encoded_bytes &encoded)
 {
-    auto const opened = lot_schema::view(encoded.owner, encoded.message);
+    auto const opened = view_of<lot_schema>(encoded);
     if (!opened) [[unlikely]]
         std::abort();
     auto const cars = opened->template at_path<"$.cars">();
@@ -626,17 +724,91 @@ using lot_schema = cbor::schema<ParkingLot>;
     return s;
 }
 
+#endif
+
 void register_schema(bench_setup &setup)
 {
     input const &packed = *input_of_file(setup, "PORTED_MADE", "carsales_packed");
+#if defined(ONLY_ROW_SCHEMA_DECODE)
     register_rows(setup, "schema_decode", packed, rows_of_a_call::hot_and_cold, bytes_as_they_are, lot_of_schema,
                   [](auto const &decoded) {
                       if (!decoded) [[unlikely]]
                           std::abort();
                       return sum_of_lot(**decoded);
                   });
+#endif
+#if defined(ONLY_ROW_SCHEMA_VIEW_READ)
     register_rows(setup, "schema_view_read", packed, rows_of_a_call::hot_and_cold, bytes_as_they_are,
                   sum_of_every_member_of_the_view, [](double const sum) { return sum; });
+#endif
+#if defined(ONLY_ROW_SCHEMA_VIEW_FIELD)
+    register_rows(setup, "schema_view_field", packed, rows_of_a_call::hot_of_many_calls, bytes_as_they_are,
+                  cc_of_car_500_of_the_view, [](double const cc) { return cc; });
+#endif
+#if defined(ONLY_ROW_SCHEMA_AT_PATH)
+    register_rows(setup, "schema_at_path", packed, rows_of_a_call::hot_of_many_calls, bytes_as_they_are,
+                  cc_of_car_500_of_the_bytes, [](auto const &cc) { return number_of(cc); });
+#endif
+}
+
+#endif
+
+#if defined(GROUP_SCHEMA_FLATBUFFERS)
+
+// A call of the arm with the Verifier checks the whole message first, as a reader of FlatBuffers does with bytes
+// that it does not trust. The arm without it reads the bytes with no check.
+[[gnu::always_inline]] inline fbcar::ParkingLot const *lot_of_flatbuffers(encoded_bytes const &encoded)
+{
+#if defined(FLATBUFFERS_VERIFIER)
+    flatbuffers::Verifier verifier(reinterpret_cast<std::uint8_t const *>(encoded.message.data()),
+                                   encoded.message.size());
+    if (!fbcar::VerifyParkingLotBuffer(verifier)) [[unlikely]]
+        std::abort();
+#endif
+    return fbcar::GetParkingLot(encoded.message.data());
+}
+
+[[gnu::noinline]] double cc_of_car_500_of_the_view(encoded_bytes &encoded)
+{
+    return double(lot_of_flatbuffers(encoded)->cars()->Get(index_of_the_car_read)->engine()->cc());
+}
+
+// A call with the Verifier reads the whole message, so its sample holds as many calls as a sample of a row that
+// reads the whole message.
+#if defined(FLATBUFFERS_VERIFIER)
+constexpr rows_of_a_call rows_of_one_field = rows_of_a_call::hot;
+#else
+constexpr rows_of_a_call rows_of_one_field = rows_of_a_call::hot_of_many_calls;
+#endif
+
+[[gnu::noinline]] double sum_of_every_member_of_the_view(encoded_bytes &encoded)
+{
+    double s = 0;
+    for (fbcar::Car const *const car : *lot_of_flatbuffers(encoded)->cars()) {
+        double w = 0;
+        for (fbcar::Wheel const *const x : *car->wheels())
+            w += double(x->diameter()) + double(x->air_pressure()) + double(x->snow_tires());
+        fbcar::Engine const *const engine = car->engine();
+        s += sum_of_bytes(car->make()->string_view()) + sum_of_bytes(car->model()->string_view()) +
+             double(car->color()) + double(car->seats()) + double(car->doors()) + w + double(car->length()) +
+             double(car->width()) + double(car->height()) + double(car->weight()) + double(engine->horsepower()) +
+             double(engine->cylinders()) + double(engine->cc()) + double(engine->uses_gas()) +
+             double(engine->uses_electric()) + double(car->fuel_capacity()) + double(car->fuel_level()) +
+             double(car->has_power_windows()) + double(car->has_power_steering()) +
+             double(car->has_cruise_control()) + double(car->cup_holders()) + double(car->has_nav_system());
+    }
+    return s;
+}
+
+void register_schema_of_flatbuffers(bench_setup &setup)
+{
+    input const &message = *input_of_file(setup, "PORTED_MADE", "carsales_packed", ".flatbuffers");
+    register_rows(setup, "schema_view_read", message, rows_of_a_call::hot_and_cold, bytes_as_they_are,
+                  sum_of_every_member_of_the_view, [](double const sum) { return sum; });
+    register_rows(setup, "schema_view_field", message, rows_of_one_field, bytes_as_they_are,
+                  cc_of_car_500_of_the_view, [](double const cc) { return cc; });
+    register_rows(setup, "schema_at_path", message, rows_of_one_field, bytes_as_they_are,
+                  cc_of_car_500_of_the_view, [](double const cc) { return cc; });
 }
 
 #endif
@@ -849,6 +1021,9 @@ int main(int argc, char **argv)
 #endif
 #if defined(GROUP_SCHEMA)
     register_schema(setup);
+#endif
+#if defined(GROUP_SCHEMA_FLATBUFFERS)
+    register_schema_of_flatbuffers(setup);
 #endif
 #if defined(GROUP_LAZY)
     register_lazy(setup);
