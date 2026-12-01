@@ -94,7 +94,7 @@ for setting in ("as_it_is", "huge_pages", "long_sample"):
                 samples = [b for b in json.load(open(f))["benchmarks"]
                            if b.get("run_type") == "iteration" and "/%s/" % row in b["run_name"] + "/"]
                 medians.append(round(statistics.median(b["real_time"] / b["messages"] for b in samples), 2))
-                huge.append(int(samples[0]["huge_mebibytes"]))
+                huge.append(int(samples[0].get("huge_mebibytes", 0)))
             q = statistics.quantiles(medians, n=QUARTILES)
             cells["%s %s %s" % (setting, arm, row)] = {
                 "processes": len(medians), "median_of_the_process_medians_ns_per_message": statistics.median(medians),
