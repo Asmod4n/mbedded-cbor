@@ -2688,7 +2688,7 @@ class reflection
         else if (rump_valid<T>(encoded, *end))
             return e;
         detail::heads::decoder<true> d{encoded};
-        if (detail::well_formedness::skip_items(d, 1).error_or(error{}) != error::too_little_data)
+        if (detail::heads::skip_items(d, 1).error_or(error{}) != error::too_little_data)
             return e;
         return error::too_little_data;
     }

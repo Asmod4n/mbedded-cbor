@@ -10,10 +10,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <span>
 #include <string_view>
 #include <type_traits>
 #include <utility>
 
+#include "core.hpp"
 #include "error.hpp"
 #include "validity.hpp"
 #include "head.hpp"
@@ -45,78 +47,53 @@ namespace detail
 
 class well_formedness
 {
-    template <bool Checked>
-    static std::expected<void, error> skip_item(detail::heads::decoder<Checked> &d)
+    static constexpr cursor skip_item(cursor c) noexcept
     {
-        std::uint64_t pending = 1;
-        while (pending != 0) {
-            --pending;
-            std::uint64_t added = 0;
-            if (auto const h = d.try_decode_head()) [[likely]] {
-                if (h->major == major_type::byte_string || h->major == major_type::text_string) [[likely]] {
-                    if (auto const s = d.decode_string(h->argument); !s) [[unlikely]]
-                        return std::unexpected(s.error());
-                    continue;
-                }
-                if (h->major == major_type::array)
-                    added = detail::validity::count_enclosed_data_items(major_type::array, h->argument);
-                else if (h->major == major_type::map)
-                    added = detail::validity::count_enclosed_data_items(major_type::map, h->argument);
-                else
-                    continue;
+        pending open;
+        for (;;) {
+            auto [rest, h] = read_head(std::move(c));
+            if (!rest) [[unlikely]]
+                return std::move(rest);
+            auto const major = static_cast<major_type>(h.major());
+            if (major == major_type::byte_string || major == major_type::text_string) {
+                if (error const exceeded = validity::check_argument<true>(major, h.argument).error_or(error{});
+                    exceeded != error{}) [[unlikely]]
+                    return cursor::fail(exceeded);
+                c = std::move(rest).skip(h.argument);
+                if (!c) [[unlikely]]
+                    return c;
+            } else if (major == major_type::array || major == major_type::map) {
+                if (error const exceeded = validity::check_argument<true>(major, h.argument).error_or(error{});
+                    exceeded != error{}) [[unlikely]]
+                    return cursor::fail(exceeded);
+                bool const fits = major == major_type::map ? open.add_pairs(h.argument, rest)
+                                                           : open.add(h.argument, rest);
+                if (!fits) [[unlikely]]
+                    return cursor::fail(error::too_little_data);
+                c = std::move(rest);
+            } else if (major == major_type::tag) {
+                if (!open.add(1, rest)) [[unlikely]]
+                    return cursor::fail(error::too_little_data);
+                c = std::move(rest);
             } else {
-                auto const slow = d.decode_head();
-                if (!slow) [[unlikely]]
-                    return std::unexpected(slow.error());
-                switch (slow->major) {
-                case major_type::byte_string:
-                case major_type::text_string:
-                    if (auto const s = d.decode_string(slow->argument); !s) [[unlikely]]
-                        return std::unexpected(s.error());
-                    continue;
-                case major_type::array:
-                case major_type::map:
-                case major_type::tag:
-                    added = detail::validity::count_enclosed_data_items(slow->major, slow->argument);
-                    break;
-                default:
-                    continue;
-                }
+                c = std::move(rest);
             }
-            auto const sum = detail::validity::checked_add(pending, added);
-            if (!sum) [[unlikely]]
-                return std::unexpected(error::too_little_data);
-            if (auto const r = detail::validity::check_bytes_left(*sum, d.encoded.size()); !r) [[unlikely]]
-                return std::unexpected(r.error());
-            pending = *sum;
+            if (open.none())
+                return c;
+            open.one_done();
         }
-        return {};
     }
 
-    template <bool Checked>
-    CBOR_ALWAYS_INLINE static std::expected<void, error> skip_items(detail::heads::decoder<Checked> &d,
-                                                                    std::uint64_t const count)
+    static std::expected<std::size_t, error> item_size_or_error(std::string_view const encoded) noexcept
     {
-        if constexpr (!Checked) {
-            for (std::uint64_t i = 0; i < count; ++i)
-                if (auto const r = skip_item(d); !r) [[unlikely]]
-                    return r;
-            return {};
-        }
-        detail::heads::decoder<false> unlimited{d.encoded};
-        for (std::uint64_t i = 0; i < count; ++i)
-            if (auto const r = skip_item(unlimited); !r) [[unlikely]]
-                return r;
-        d.encoded = unlimited.encoded;
-        return {};
-    }
-
-    static std::expected<std::size_t, error> item_size_or_error(std::string_view const encoded)
-    {
-        detail::heads::decoder<true> d{encoded};
-        if (auto const r = skip_item(d); !r) [[unlikely]]
-            return std::unexpected(r.error());
-        return std::to_underlying(detail::validity::distance(encoded, d.encoded));
+        return read_with_new_budget(
+            std::as_bytes(std::span(encoded)),
+            [size = encoded.size()](cursor c, budget &) noexcept -> std::expected<std::size_t, error> {
+                cursor const after = skip_item(std::move(c));
+                if (!after) [[unlikely]]
+                    return std::unexpected(after.kind());
+                return size - after.left();
+            });
     }
 
     friend result<std::size_t> cbor::item_size(std::string_view encoded);

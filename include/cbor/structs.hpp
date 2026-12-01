@@ -866,7 +866,7 @@ class basic_generic
     static std::expected<void, error> skip_value(D &d)
     {
         std::string_view const before = d.encoded;
-        if (auto const s = detail::well_formedness::skip_item(d); !s) [[unlikely]]
+        if (auto const s = detail::heads::skip_item(d); !s) [[unlikely]]
             return s;
         if constexpr (reads_shared_values<D>) {
             detail::heads::decoder<true> skipped{before.substr(0, before.size() - d.encoded.size())};
@@ -1177,7 +1177,7 @@ class basic_generic
                     key.reset();
             }
             if (!key) {
-                if (auto const s = detail::well_formedness::skip_item(d); !s) [[unlikely]]
+                if (auto const s = detail::heads::skip_item(d); !s) [[unlikely]]
                     return std::unexpected(s.error());
                 continue;
             }

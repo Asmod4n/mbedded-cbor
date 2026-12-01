@@ -788,6 +788,72 @@ class heads
         }
     }
 
+    template <bool Checked>
+    static std::expected<void, error> skip_item(decoder<Checked> &d)
+    {
+        std::uint64_t pending = 1;
+        while (pending != 0) {
+            --pending;
+            std::uint64_t added = 0;
+            if (auto const h = d.try_decode_head()) [[likely]] {
+                if (h->major == major_type::byte_string || h->major == major_type::text_string) [[likely]] {
+                    if (auto const s = d.decode_string(h->argument); !s) [[unlikely]]
+                        return std::unexpected(s.error());
+                    continue;
+                }
+                if (h->major == major_type::array)
+                    added = detail::validity::count_enclosed_data_items(major_type::array, h->argument);
+                else if (h->major == major_type::map)
+                    added = detail::validity::count_enclosed_data_items(major_type::map, h->argument);
+                else
+                    continue;
+            } else {
+                auto const slow = d.decode_head();
+                if (!slow) [[unlikely]]
+                    return std::unexpected(slow.error());
+                switch (slow->major) {
+                case major_type::byte_string:
+                case major_type::text_string:
+                    if (auto const s = d.decode_string(slow->argument); !s) [[unlikely]]
+                        return std::unexpected(s.error());
+                    continue;
+                case major_type::array:
+                case major_type::map:
+                case major_type::tag:
+                    added = detail::validity::count_enclosed_data_items(slow->major, slow->argument);
+                    break;
+                default:
+                    continue;
+                }
+            }
+            auto const sum = detail::validity::checked_add(pending, added);
+            if (!sum) [[unlikely]]
+                return std::unexpected(error::too_little_data);
+            if (auto const r = detail::validity::check_bytes_left(*sum, d.encoded.size()); !r) [[unlikely]]
+                return std::unexpected(r.error());
+            pending = *sum;
+        }
+        return {};
+    }
+
+    template <bool Checked>
+    CBOR_ALWAYS_INLINE static std::expected<void, error> skip_items(decoder<Checked> &d,
+                                                                    std::uint64_t const count)
+    {
+        if constexpr (!Checked) {
+            for (std::uint64_t i = 0; i < count; ++i)
+                if (auto const r = skip_item(d); !r) [[unlikely]]
+                    return r;
+            return {};
+        }
+        decoder<false> unlimited{d.encoded};
+        for (std::uint64_t i = 0; i < count; ++i)
+            if (auto const r = skip_item(unlimited); !r) [[unlikely]]
+                return r;
+        d.encoded = unlimited.encoded;
+        return {};
+    }
+
     friend class detail::validity;
 
     friend class cbor::sequence_reader;

@@ -1169,7 +1169,7 @@ std::expected<bool, error> detail::validity::keys_equivalent(First const &first,
         else
             return message.encoded;
     };
-    auto const skip = [](detail::heads::decoder<true> &d) { return detail::well_formedness::skip_item(d); };
+    auto const skip = [](detail::heads::decoder<true> &d) { return detail::heads::skip_item(d); };
     auto const resolve = [&encoded_of]<class Message>(Message const &message, offset const at) -> offset {
         return detail::heads::self_described_cbor_content_at(encoded_of(message), at);
     };
@@ -1391,7 +1391,7 @@ inline lazy_elements::iterator &lazy_elements::iterator::operator++()
         return *this;
     }
     detail::heads::decoder<false> d{detail::validity::subspan(top_level.encoded, offset)};
-    if (auto const r = detail::well_formedness::skip_items(d, 1); !r) [[unlikely]] {
+    if (auto const r = detail::heads::skip_items(d, 1); !r) [[unlikely]] {
         failure = r.error();
         --left;
         return *this;
@@ -1409,7 +1409,7 @@ inline void lazy_entries::iterator::find_value()
     if (left == 0)
         return;
     detail::heads::decoder<false> d{detail::validity::subspan(top_level.encoded, key)};
-    if (auto const r = detail::well_formedness::skip_items(d, 1); !r) [[unlikely]] {
+    if (auto const r = detail::heads::skip_items(d, 1); !r) [[unlikely]] {
         failure = r.error();
         return;
     }
@@ -1446,7 +1446,7 @@ inline lazy_entries::iterator &lazy_entries::iterator::operator++()
         return *this;
     }
     detail::heads::decoder<false> d{detail::validity::subspan(top_level.encoded, value)};
-    if (auto const r = detail::well_formedness::skip_items(d, 1); !r) [[unlikely]] {
+    if (auto const r = detail::heads::skip_items(d, 1); !r) [[unlikely]] {
         failure = r.error();
         --left;
         return *this;
@@ -1636,7 +1636,7 @@ std::expected<lazy, error> lazy::select_index(resolved const &found, Index const
     if (!position) [[unlikely]]
         return std::unexpected(position.error());
     detail::heads::decoder<true> d = found.d;
-    if (auto const r = detail::well_formedness::skip_items(d, std::to_underlying(*position)); !r) [[unlikely]]
+    if (auto const r = detail::heads::skip_items(d, std::to_underlying(*position)); !r) [[unlikely]]
         return std::unexpected(r.error());
     detail::validity::offset const element = detail::validity::distance(found.source.encoded, d.encoded);
     if (auto const target = detail::heads::decoder<true>(d).decode_head(); !target) [[unlikely]]

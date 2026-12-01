@@ -12,6 +12,7 @@
 #include <string_view>
 #include <utility>
 
+#include "core.hpp"
 #include "error.hpp"
 #include "item_size.hpp"
 #include "ref.hpp"
@@ -110,18 +111,24 @@ public:
         {
             if (!size) [[unlikely]]
                 return value_type(std::unexpect, size.error());
-            return value_type(detail::validity::substr(bytes, detail::validity::offset{0}, *size));
+            return value_type(detail::read_with_new_budget(
+                std::as_bytes(std::span(bytes)), [item_size = *size](detail::cursor c, detail::budget &) noexcept {
+                    return std::move(c).take(item_size).value.text();
+                }));
         }
 
         /** @brief Goes to the next item, or to the end after an item with an error. */
         iterator &operator++()
         {
-            if (!size) [[unlikely]] {
-                bytes = std::string_view(std::span(bytes).last(0));
-                return *this;
-            }
-            bytes = detail::validity::subspan(bytes, detail::validity::offset{*size});
-            size = detail::well_formedness::item_size_or_error(bytes);
+            bytes = detail::read_with_new_budget(
+                std::as_bytes(std::span(bytes)),
+                [passed = size.value_or(bytes.size())](detail::cursor c, detail::budget &) noexcept {
+                    detail::cursor rest = std::move(c).skip(passed);
+                    std::size_t const left = rest.left();
+                    return std::move(rest).take(left).value.text();
+                });
+            if (size) [[likely]]
+                size = detail::well_formedness::item_size_or_error(bytes);
             return *this;
         }
 

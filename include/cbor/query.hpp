@@ -855,7 +855,7 @@ class path
                 auto const position = detail::validity::check_index(each.index, h.argument);
                 if (!position) [[unlikely]]
                     return std::unexpected(position.error());
-                if (auto const r = detail::well_formedness::skip_items(d, std::to_underlying(*position)); !r) [[unlikely]]
+                if (auto const r = detail::heads::skip_items(d, std::to_underlying(*position)); !r) [[unlikely]]
                     return std::unexpected(r.error());
                 continue;
             }
@@ -922,10 +922,10 @@ class path
                         return std::nullopt;
                     found = *same;
                 }
-                if (auto const r = detail::well_formedness::skip_items(d, 1); !r) [[unlikely]]
+                if (auto const r = detail::heads::skip_items(d, 1); !r) [[unlikely]]
                     return std::unexpected(r.error());
                 if (!found)
-                    if (auto const r = detail::well_formedness::skip_items(d, 1); !r) [[unlikely]]
+                    if (auto const r = detail::heads::skip_items(d, 1); !r) [[unlikely]]
                         return std::unexpected(r.error());
             }
             if (!found) [[unlikely]]
@@ -1404,14 +1404,14 @@ inline std::expected<lazy, error> path::find_key(lazy const &node, std::string_v
         return std::unexpected(error::not_indexable);
     for (std::uint64_t i = 0; i < h.argument; ++i) {
         detail::validity::offset const start = detail::validity::distance(source.encoded, d.encoded);
-        if (auto const r = detail::well_formedness::skip_items(d, 1); !r) [[unlikely]]
+        if (auto const r = detail::heads::skip_items(d, 1); !r) [[unlikely]]
             return std::unexpected(r.error());
         auto const match = detail::validity::keys_equivalent(source, start, key, detail::validity::offset{});
         if (!match) [[unlikely]]
             return std::unexpected(match.error());
         if (*match)
             return lazy{source, std::to_underlying(detail::validity::distance(source.encoded, d.encoded)), {}};
-        if (auto const r = detail::well_formedness::skip_items(d, 1); !r) [[unlikely]]
+        if (auto const r = detail::heads::skip_items(d, 1); !r) [[unlikely]]
             return std::unexpected(r.error());
             }
             return std::unexpected(error::key_not_found);
@@ -1502,7 +1502,7 @@ detail::canonical_ids::intern_value(lazy::top_level_item const &source, validity
         if (inner.encoded.data() == source.encoded.data())
             return inner_end;
         detail::heads::decoder<true> outer{detail::validity::subspan(source.encoded, at)};
-        if (auto const r = detail::well_formedness::skip_items(outer, 1); !r) [[unlikely]]
+        if (auto const r = detail::heads::skip_items(outer, 1); !r) [[unlikely]]
             return std::unexpected(r.error());
         return detail::validity::distance(source.encoded, outer.encoded);
     };
