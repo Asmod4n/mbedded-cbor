@@ -2238,7 +2238,7 @@ class reflection
     [[nodiscard, gnu::always_inline]] static fixed<N> block_at(cursor const &message, budget &work,
                                                               std::size_t const at) noexcept
     {
-        return message.again(message.left(), work).skip(at).template take<N>().value;
+        return message.again(work).skip(at).template take<N>().value;
     }
 
     template <class T>
@@ -2368,7 +2368,7 @@ class reflection
         std::size_t index;
     };
 
-    [[nodiscard, gnu::cold]] static error error_of_refused_field(cursor field) noexcept
+    [[nodiscard, gnu::cold, gnu::pure]] static error error_of_refused_field(cursor field) noexcept
     {
         auto [rest, h] = read_head(std::move(field));
         if (rest && static_cast<major_type>(h.major()) == major_type::tag &&
@@ -2501,6 +2501,8 @@ class reflection
         }
     }
 
+    static constexpr std::size_t entries_of_an_item = 2;
+
     [[gnu::always_inline]] static std::size_t directory_entry(cursor const &message, budget &work,
                                                              detail::directory const dir, std::size_t const j) noexcept
     {
@@ -2516,13 +2518,22 @@ class reflection
         if constexpr (Verified || !InRoot)
             if (!detail::validity::check_index(j, dir.count)) [[unlikely]]
                 return cursor::fail(error::unpopulated_table_index);
-        std::size_t const item = directory_entry(message, work, dir, j);
+        std::size_t item = 0;
         std::size_t end = dir.end;
         std::size_t first = dir.at + sizeof(std::uint32_t) * reference_count<Root>();
         if constexpr (Verified) {
             first = dir.at + sizeof(std::uint32_t) * dir.count;
-            if (j + 1 < dir.count)
-                end = directory_entry(message, work, dir, j + 1);
+            if (j + 1 < dir.count) {
+                auto const entries =
+                    block_at<entries_of_an_item * sizeof(std::uint32_t)>(message, work, dir.at + sizeof(std::uint32_t) * j);
+                item = entries.template part<0, sizeof(std::uint32_t)>().template big_endian<std::uint32_t>();
+                end = entries.template part<sizeof(std::uint32_t), sizeof(std::uint32_t)>()
+                          .template big_endian<std::uint32_t>();
+            } else {
+                item = directory_entry(message, work, dir, j);
+            }
+        } else {
+            item = directory_entry(message, work, dir, j);
         }
         if (error const outside = detail::validity::check_subrange(item, end, first, dir.end).error_or(error{});
             outside != error{}) [[unlikely]]
@@ -2671,7 +2682,7 @@ class reflection
         };
         fixed<detail::heads::initial_byte_size> at_head;
         return differs(0, table_count_at) || differs(table_count_end, prefix.size()) ||
-               (head < message.left() && message.again(message.left(), work).skip(head).peek(at_head) &&
+               (head < message.left() && message.again(work).skip(head).peek(at_head) &&
                 std::to_integer<char>(at_head.template byte<0>()) !=
                     detail::heads::initial_byte(major_type::byte_string,
                                                 std::to_underlying(rfc8949::additional_information::four_byte_argument)));
@@ -2682,7 +2693,7 @@ class reflection
     {
         static constexpr auto rump = rump_of<T>();
         fixed<rump.size()> block;
-        return message.again(message.left(), work).skip(at).peek(block) &&
+        return message.again(work).skip(at).peek(block) &&
                block == std::span<char const, rump.size()>(rump);
     }
 
@@ -2711,7 +2722,7 @@ class reflection
             return error::too_little_data;
         else if (rump_valid<T>(message, work, *end))
             return e;
-        if (well_formedness::skip_item<false>(message.again(message.left(), work)).kind() != error::too_little_data)
+        if (well_formedness::skip_item<false>(message.again(work)).kind() != error::too_little_data)
             return e;
         return error::too_little_data;
     }
@@ -2909,17 +2920,19 @@ class reflection
 
     [[nodiscard, gnu::always_inline]] static bytes remaining_bytes(cursor const &message, budget &work) noexcept
     {
-        return message.again(message.left(), work).take(message.left()).value;
+        return message.again(work).take(message.left()).value;
     }
 
     template <std::size_t N>
     [[nodiscard, gnu::always_inline]] static taken<fixed<N>> element_at(cursor elements, std::uint64_t const count,
                                                                        std::size_t const i) noexcept
     {
-        auto const position = detail::validity::check_index(i, count);
-        if (!position) [[unlikely]]
-            return {cursor::fail(position.error()), fixed<N>{}};
-        return std::move(elements).skip(std::to_underlying(*position) * N).template take<N>();
+        auto read = std::move(elements).template nth<N>(i);
+        if (!read.rest) [[unlikely]] {
+            auto const position = detail::validity::check_index(i, count);
+            return {cursor::fail(position ? read.rest.kind() : position.error()), fixed<N>{}};
+        }
+        return read;
     }
 
     template <std::size_t N>
@@ -2927,7 +2940,7 @@ class reflection
     element_at(bytes const list, std::uint64_t const count, std::size_t const i) noexcept
     {
         return read_with_new_budget(list.text(),
-                                    [count, i](cursor elements, budget &) -> std::expected<fixed<N>, error> {
+                                    [count, i] CBOR_ALWAYS_INLINE(cursor elements, budget &) -> std::expected<fixed<N>, error> {
                                         auto [rest, element] = element_at<N>(std::move(elements), count, i);
                                         if (!rest) [[unlikely]]
                                             return std::unexpected(rest.kind());
@@ -4328,7 +4341,7 @@ public:
         CBOR_ALWAYS_INLINE auto walk(Index const... indexes) const
         {
             return detail::read_with_new_budget(encoded.text(),
-                                                [this, indexes...](detail::cursor message, detail::budget &work) {
+                                                [this, indexes...] CBOR_ALWAYS_INLINE(detail::cursor message, detail::budget &work) {
                                                     return walk<Path>(message, work, indexes...);
                                                 });
         }
@@ -4590,7 +4603,7 @@ public:
         CBOR_ALWAYS_INLINE auto walk(Index const... indexes) const
         {
             return detail::read_with_new_budget(encoded.text(),
-                                                [this, indexes...](detail::cursor message, detail::budget &work) {
+                                                [this, indexes...] CBOR_ALWAYS_INLINE(detail::cursor message, detail::budget &work) {
                                                     return walk<Path>(message, work, indexes...);
                                                 });
         }
@@ -5377,7 +5390,7 @@ private:
     [[nodiscard]] static detail::taken<detail::fixed<detail::reflection::fixed_size<T, T>()>>
     root_of(detail::cursor const &message, detail::budget &work, detail::directory const dir) noexcept
     {
-        return message.again(message.left(), work)
+        return message.again(work)
             .skip(dir.at - sizeof(std::uint32_t) - detail::reflection::item_head - fixed_size())
             .template take<detail::reflection::fixed_size<T, T>()>();
     }

@@ -117,10 +117,11 @@ public:
 
     constexpr bool operator==(std::span<char const, N> const constant) const noexcept
     {
-        return std::ranges::equal(std::span<std::byte const, N>(first_byte, N), constant,
-                                  [](std::byte const read, char const expected) {
-                                      return read == static_cast<std::byte>(expected);
-                                  });
+        std::array<std::byte, N> read{};
+        std::copy_n(first_byte, N, read.begin());
+        std::array<std::byte, N> expected{};
+        std::ranges::transform(constant, expected.begin(), [](char const c) { return static_cast<std::byte>(c); });
+        return read == expected;
     }
 
     [[nodiscard]] constexpr cursor again(budget &work) const noexcept;
@@ -212,7 +213,7 @@ private:
 };
 
 template <class Read>
-[[nodiscard]] constexpr auto read_with_new_budget(std::string_view input, Read const &read) noexcept(
+[[nodiscard, gnu::always_inline]] constexpr auto read_with_new_budget(std::string_view input, Read const &read) noexcept(
     noexcept(read(std::declval<cursor>(), std::declval<budget &>())));
 
 class budget
@@ -332,13 +333,23 @@ public:
 
     [[nodiscard]] constexpr taken<cursor> enter(std::uint64_t n) && noexcept;
 
-    [[nodiscard]] constexpr cursor again(std::uint64_t const n, budget &work) const noexcept
+    template <std::size_t N>
+    [[nodiscard]] constexpr taken<fixed<N>> nth(std::uint64_t i) && noexcept;
+
+    [[nodiscard, gnu::always_inline]] constexpr cursor again(std::uint64_t const n, budget &work) const noexcept
     {
         if (left() < n) [[unlikely]]
             return after_too_little_data(at, end);
         if (!work.spend(n)) [[unlikely]]
             return fail(error::too_little_data);
         return {at, at + static_cast<std::size_t>(n)};
+    }
+
+    [[nodiscard, gnu::always_inline]] constexpr cursor again(budget &work) const noexcept
+    {
+        if (!work.spend(left())) [[unlikely]]
+            return fail(error::too_little_data);
+        return {at, end};
     }
 
 private:
@@ -386,6 +397,16 @@ constexpr taken<bytes> cursor::take(std::uint64_t const n) && noexcept
     if (left() < n) [[unlikely]]
         return {after_too_little_data(at, end), bytes{}};
     return {cursor{at + static_cast<std::size_t>(n), end}, bytes{at, at + static_cast<std::size_t>(n)}};
+}
+
+template <std::size_t N>
+[[gnu::always_inline]] constexpr taken<fixed<N>> cursor::nth(std::uint64_t const i) && noexcept
+{
+    static_assert(N != 0, "A block of the run has a size.");
+    if (left() / N <= i) [[unlikely]]
+        return {after_too_little_data(at, end), fixed<N>{}};
+    std::size_t const before = static_cast<std::size_t>(i) * N;
+    return {cursor{at + before + N, end}, fixed<N>{at + before}};
 }
 
 constexpr taken<cursor> cursor::enter(std::uint64_t const n) && noexcept
