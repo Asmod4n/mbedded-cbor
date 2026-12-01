@@ -13,6 +13,7 @@ construct	std::shared_ptr<const void>		void () noexcept
 construct	std::shared_ptr<const void>		void (const shared_ptr<const void> &) noexcept
 construct	value_type		void (std::basic_string_view<char> &&)
 dependent		chars_of	
+dependent		check_argument	
 dependent		is_array_v	
 dependent		item_size	
 dependent		move	
