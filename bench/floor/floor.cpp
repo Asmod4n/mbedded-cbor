@@ -10,7 +10,8 @@
 // open form of the core that FORM names: how a head comes back, how the size of an argument is chosen, how a
 // short input is read, where the kind of an error lies, and whether the reads are inlined.
 // FLOOR_HUGE_PAGES=1 asks the kernel for huge pages under the cold buffer. FLOOR_SAMPLE_BYTES sets the bytes
-// that one sample reads.
+// that one sample reads. The cold buffer is written by copies that double it; FLOOR_FILL=message_by_message
+// writes it one message after the other, as the runs before 2026-12-01 did.
 // https://www.rfc-editor.org/rfc/rfc8949#section-3
 #if !defined(COUNT_ONLY)
 #include <benchmark/benchmark.h>
@@ -715,10 +716,13 @@ struct cold_copies {
     std::string buffer;
     std::string_view holds;
     std::size_t taken;
+    bool is_filled_message_by_message;
 
     void fill(input const &in, std::size_t const bytes)
     {
         buffer.assign(in.message);
+        while (is_filled_message_by_message && buffer.size() + in.message.size() <= bytes)
+            buffer.append(in.message);
         while (buffer.size() + buffer.size() <= bytes)
             buffer.append(std::string_view(buffer));
         std::size_t const copies_left = (bytes - buffer.size()) / in.message.size();
@@ -876,6 +880,7 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char **argv)
         sample_bytes = environment_number<std::size_t>("FLOOR_SAMPLE_BYTES");
     cold_copies cold{};
     cold.buffer.reserve(buffer_bytes + widest_argument_size);
+    cold.is_filled_message_by_message = environment_value("FLOOR_FILL") == "message_by_message";
     if (environment_value("FLOOR_HUGE_PAGES") == "1")
         ask_for_huge_pages(cold.buffer);
     std::vector<hot_copy> hot;

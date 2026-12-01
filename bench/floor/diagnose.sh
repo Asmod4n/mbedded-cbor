@@ -1,16 +1,18 @@
 #!/bin/bash
 # One controlled experiment on the row "heads, tweet cold" of the floor bench, whose processes of one binary
 # differed by up to 25 % in the runs of 2026-12-01. Builds two arms with g++-16, the reader with no check (hand)
-# and cbor::item_size of commit 200bd3b0 (before), and runs the rows of tweet as many processes in three
-# settings that alternate: the bench as it is; the cold buffer on huge pages (FLOOR_HUGE_PAGES=1); a sample of
-# three times the bytes (FLOOR_SAMPLE_BYTES). If the huge pages take the difference between processes away, the
+# and cbor::item_size of commit 200bd3b0 (before), and runs the rows of tweet as many processes in four
+# settings that alternate: the bench as it is; the cold buffer written message by message, as the runs of that
+# day wrote it (FLOOR_FILL); the cold buffer on huge pages (FLOOR_HUGE_PAGES=1); a sample of three times the
+# bytes (FLOOR_SAMPLE_BYTES). If the two ways to write the buffer differ, the cause is what the write leaves in
+# the caches. If the huge pages take the difference between processes away, the
 # cause is the walk of the page tables for the 4 KiB pages of the cold buffer. If the longer sample takes it
 # away, the sample was too short. The hot row of each process is the control for the frequency of the cpu.
 # Holds /tmp/claude-0/bench.lock and reads the gate as run.sh does. Writes
 # bench/results/floor-diagnosis-<UTC time>.json. usage: diagnose.sh
 set -eu -o pipefail
 EXPERIMENT_SECONDS=300
-PROCESSES=${FLOOR_PROCESSES:-40}
+PROCESSES=${FLOOR_PROCESSES:-30}
 GATE_SECONDS=5
 GATE_MOST_BUSY_PERCENT=10
 SAMPLES=30
@@ -61,15 +63,17 @@ export FLOOR_DOCS=/docs
 read -r _ u n s i w q sq st0 rest < /proc/stat
 t0=$((u + n + s + i + w + q + sq + st0))
 for process in $(seq "$PROCESSES"); do
-	for setting in as_it_is huge_pages long_sample; do
+	for setting in as_it_is message_by_message huge_pages long_sample; do
 		for arm in hand before; do
 			binary=/run-dir/$arm
 			[ "$arm" = before ] && binary=/run-dir/before.bin
 			huge=0
 			bytes=""
+			fill=""
+			[ "$setting" = message_by_message ] && fill=message_by_message
 			[ "$setting" = huge_pages ] && huge=1
 			[ "$setting" = long_sample ] && bytes=$LONG_SAMPLE_BYTES
-			FLOOR_HUGE_PAGES=$huge FLOOR_SAMPLE_BYTES=$bytes nice -n -10 "$binary" --benchmark_filter="^heads/tweet/" \
+			FLOOR_FILL=$fill FLOOR_HUGE_PAGES=$huge FLOOR_SAMPLE_BYTES=$bytes nice -n -10 "$binary" --benchmark_filter="^heads/tweet/" \
 				--benchmark_out_format=json --benchmark_out="/run-dir/$setting.$arm.$process.json" \
 				> "/run-dir/$setting.$arm.$process.txt" 2>&1
 		done
@@ -86,7 +90,7 @@ import glob, json, os, statistics, sys
 run, result, commit, stamp = sys.argv[1:5]
 QUARTILES = 4
 cells = {}
-for setting in ("as_it_is", "huge_pages", "long_sample"):
+for setting in ("as_it_is", "message_by_message", "huge_pages", "long_sample"):
     for arm in ("hand", "before"):
         for row in ("cold", "hot"):
             medians, huge = [], []
@@ -110,8 +114,9 @@ json.dump({
     "what": "the rows cold and hot of heads on bench/docs/tweet.cbor (2176 bytes), for the reader with no check of "
             "floor.cpp (hand) and for cbor::item_size of commit 200bd3b0 (before); each process gives the median of "
             "its 30 samples, in ns per message",
-    "how": "g++-16; three settings alternate, process after process: as_it_is (a sample reads 1 MiB of copies, the "
-           "cold buffer of two level three caches lies on pages of 4 KiB), huge_pages (madvise MADV_HUGEPAGE on the "
+    "how": "g++-16; four settings alternate, process after process: as_it_is (a sample reads 1 MiB of copies, the "
+           "cold buffer of two level three caches lies on pages of 4 KiB and is written by copies that double "
+           "it), message_by_message (the buffer is written one message after the other), huge_pages (madvise MADV_HUGEPAGE on the "
            "cold buffer before it is written), long_sample (a sample reads 3 MiB). The spread is the interquartile "
            "range of the process medians in percent of their median.",
     "flags": open(os.path.join(run, "flags")).read().strip(), "compiler": open(os.path.join(run, "compiler")).read().strip(),
