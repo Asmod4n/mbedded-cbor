@@ -1,7 +1,9 @@
 #!/bin/bash
 # One experiment of the floor bench: one kind of work (heads or skip) with one compiler and one set of arms.
-# The set "final" compares cbor::item_size of this tree (core) with cbor::item_size of commit 200bd3b0 (before),
-# built fresh from that commit in this run, with the readers of floor.cpp and with TinyCBOR. The set "widths"
+# The sets "final_small" and "final_large" compare cbor::item_size of this tree (core) with cbor::item_size of
+# commit 200bd3b0 (before), built fresh from that commit in this run, and with the readers of floor.cpp. Each
+# of the two holds a part of the messages, because a process writes a cold buffer of two level three caches
+# for each message and all messages in one experiment leave too few rounds in five minutes. The set "widths"
 # compares the forms that choose the size of an argument. The set "forms" compares the other open forms of the
 # read core; forms.patch adds these forms to a copy of include/ in the directory of the run, and the tree
 # holds none of them. Each set holds the A/A pair core and core_again and the two readers with no check.
@@ -10,16 +12,19 @@
 # localhost/compiler, runs the check of each arm, runs each arm twice in each round as the user nobody on all cpus but one, and
 # writes one file bench/results/floor-<kind>-<compiler>-<set>-<UTC time>.json. The experiment ends within
 # EXPERIMENT_SECONDS.
-# usage: run.sh <heads|skip> <g++-16|clang++-23> <final|widths|forms>
+# usage: run.sh <heads|skip> <g++-16|clang++-23> <final_small|final_large|widths|forms>
 set -eu -o pipefail
-operation=${1:?usage: run.sh <heads|skip> <g++-16|clang++-23> <final|widths|forms>}
-compiler=${2:?usage: run.sh <heads|skip> <g++-16|clang++-23> <final|widths|forms>}
-arm_set=${3:?usage: run.sh <heads|skip> <g++-16|clang++-23> <final|widths|forms>}
+operation=${1:?usage: run.sh <heads|skip> <g++-16|clang++-23> <final_small|final_large|widths|forms>}
+compiler=${2:?usage: run.sh <heads|skip> <g++-16|clang++-23> <final_small|final_large|widths|forms>}
+arm_set=${3:?usage: run.sh <heads|skip> <g++-16|clang++-23> <final_small|final_large|widths|forms>}
+inputs_of_the_forms="bytes08|bytes16|tweet|records|ints|strings"
 case $arm_set in
-final) arms="before core core_again hand hand_wide hand_checked tinycbor" ;;
-widths) arms="core core_again hand hand_wide form_value form_shift form_table form_initial" ;;
-forms) arms="core core_again hand hand_wide form_value form_out form_padded form_budget form_noinline form_noinline_out" ;;
-*) echo "the set of arms is final, widths or forms" >&2; exit 2 ;;
+final_small) arms="before core core_again hand hand_wide hand_checked"; inputs="bytes01|bytes08|bytes16|cwt|deep|senml|tweet" ;;
+final_large) arms="before core core_again hand hand_wide hand_checked"; inputs="floats|floats64|ints|records|strings|twitter" ;;
+widths) arms="core core_again hand hand_wide form_value form_shift form_table form_initial"; inputs=$inputs_of_the_forms ;;
+forms) arms="core core_again hand hand_wide form_value form_out form_padded form_budget form_noinline form_noinline_out"
+	inputs=$inputs_of_the_forms ;;
+*) echo "the set of arms is final_small, final_large, widths or forms" >&2; exit 2 ;;
 esac
 BEFORE_COMMIT=200bd3b0
 case $operation in heads | skip) ;; *) echo "the kind of work is heads or skip" >&2; exit 2 ;; esac
@@ -31,7 +36,7 @@ GATE_SECONDS=5
 GATE_MOST_BUSY_PERCENT=10
 GATE_TOP_PROCESSES=7
 STEAL_LIMIT_PERCENT=3
-ROUNDS=${FLOOR_ROUNDS:-9}
+ROUNDS=${FLOOR_ROUNDS:-8}
 LEAST_ROUNDS=7
 MOST_ATTEMPTS=12
 SAMPLES=30
@@ -80,7 +85,7 @@ in_container() {
 	timeout -k 5 "$limit" podman run --rm --network none --user 65534:65534 --cap-add SYS_NICE \
 		--cpus=$(($(nproc) - 1)) -v "$run":/run-dir -v "$repo/include":/include:ro -v "$here":/floor:ro \
 		-v "$repo/bench/docs":/docs:ro -v "$repo/cmake":/cmake:ro \
-		-e ARMS="$arms" -e FLOOR_HUGE_PAGES="${FLOOR_HUGE_PAGES:-0}" \
+		-e ARMS="$arms" -e INPUTS="$inputs" -e FLOOR_HUGE_PAGES="${FLOOR_HUGE_PAGES:-0}" \
 		-e OPERATION="$operation" -e COMPILER="$compiler" -e ROUNDS="$ROUNDS" -e LEAST_ROUNDS="$LEAST_ROUNDS" \
 		-e MOST_ATTEMPTS="$MOST_ATTEMPTS" -e STEAL_LIMIT_PERCENT="$STEAL_LIMIT_PERCENT" -e RUN_SECONDS="$3" \
 		-e FLOOR_SAMPLES="$SAMPLES" -e FLOOR_LEVEL_THREE_BYTES="$level_three_bytes" -e GLIBC_TUNABLES="$tunables" \
@@ -105,6 +110,7 @@ runs_ended=$SECONDS
 	echo "time=$stamp"
 	echo "operation=$operation"
 	echo "arms=$arms"
+	echo "inputs=$inputs"
 	echo "before_commit=$(git -C "$repo" rev-parse "$BEFORE_COMMIT")"
 	echo "huge_pages_asked=${FLOOR_HUGE_PAGES:-0}"
 	echo "transparent_hugepage=$(cat /sys/kernel/mm/transparent_hugepage/enabled)"

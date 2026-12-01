@@ -106,7 +106,7 @@ measure() {
 		for order in "$forward" "$backward"; do
 			pass=$((pass + 1))
 			for arm in $order; do
-				$runner "$out/bin/$arm" --benchmark_filter="^$OPERATION/" --benchmark_out_format=json \
+				$runner "$out/bin/$arm" --benchmark_filter="^$OPERATION/($INPUTS)/" --benchmark_out_format=json \
 					--benchmark_out="$out/attempt$attempt/$arm.$pass.json" > "$out/attempt$attempt/$arm.$pass.txt" 2>&1 ||
 					{ echo "the run of $arm failed in attempt $attempt" >&2; tail -n 5 "$out/attempt$attempt/$arm.$pass.txt" >&2; exit 1; }
 			done
