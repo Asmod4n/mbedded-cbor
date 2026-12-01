@@ -10,7 +10,7 @@
 # bench/results/floor-diagnosis-<UTC time>.json. usage: diagnose.sh
 set -eu -o pipefail
 EXPERIMENT_SECONDS=300
-PROCESSES=${FLOOR_PROCESSES:-20}
+PROCESSES=${FLOOR_PROCESSES:-40}
 GATE_SECONDS=5
 GATE_MOST_BUSY_PERCENT=10
 SAMPLES=30
@@ -92,7 +92,7 @@ for setting in ("as_it_is", "huge_pages", "long_sample"):
             medians, huge = [], []
             for f in sorted(glob.glob(os.path.join(run, "%s.%s.*.json" % (setting, arm)))):
                 samples = [b for b in json.load(open(f))["benchmarks"]
-                           if b.get("run_type") == "iteration" and b["run_name"].endswith("/" + row)]
+                           if b.get("run_type") == "iteration" and "/%s/" % row in b["run_name"] + "/"]
                 medians.append(round(statistics.median(b["real_time"] / b["messages"] for b in samples), 2))
                 huge.append(int(samples[0]["huge_mebibytes"]))
             q = statistics.quantiles(medians, n=QUARTILES)
