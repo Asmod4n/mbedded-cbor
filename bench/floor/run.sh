@@ -4,27 +4,27 @@
 # commit 200bd3b0 (before), built fresh from that commit in this run, and with the readers of floor.cpp. Each
 # of the two holds a part of the messages, because a process writes a cold buffer of two level three caches
 # for each message and all messages in one experiment leave too few rounds in five minutes. The set "widths"
-# compares the forms that choose the size of an argument. The set "forms" compares the other open forms of the
-# read core; forms.patch adds these forms to a copy of include/ in the directory of the run, and the tree
+# compares the forms that choose the size of an argument. The sets "forms" and "noinline" compare the other
+# open forms of the read core; forms.patch adds these forms to a copy of include/ in the directory of the run, and the tree
 # holds none of them. Each set holds the A/A pair core and core_again and the two readers with no check.
 # Holds /tmp/claude-0/bench.lock from the first build to the last run. Reads the gate from vmstat 1 and
 # ps --sort=-pcpu, never from the load average. Builds each arm of floor.cpp as its own binary in the container
 # localhost/compiler, runs the check of each arm, runs each arm twice in each round as the user nobody on all cpus but one, and
 # writes one file bench/results/floor-<kind>-<compiler>-<set>-<UTC time>.json. The experiment ends within
 # EXPERIMENT_SECONDS.
-# usage: run.sh <heads|skip> <g++-16|clang++-23> <final_small|final_large|widths|forms>
+# usage: run.sh <heads|skip> <g++-16|clang++-23> <final_small|final_large|widths|forms|noinline>
 set -eu -o pipefail
-operation=${1:?usage: run.sh <heads|skip> <g++-16|clang++-23> <final_small|final_large|widths|forms>}
-compiler=${2:?usage: run.sh <heads|skip> <g++-16|clang++-23> <final_small|final_large|widths|forms>}
-arm_set=${3:?usage: run.sh <heads|skip> <g++-16|clang++-23> <final_small|final_large|widths|forms>}
+operation=${1:?usage: run.sh <heads|skip> <g++-16|clang++-23> <final_small|final_large|widths|forms|noinline>}
+compiler=${2:?usage: run.sh <heads|skip> <g++-16|clang++-23> <final_small|final_large|widths|forms|noinline>}
+arm_set=${3:?usage: run.sh <heads|skip> <g++-16|clang++-23> <final_small|final_large|widths|forms|noinline>}
 inputs_of_the_forms="bytes08|bytes16|tweet|records|ints|strings"
 case $arm_set in
 final_small) arms="before core core_again hand hand_wide hand_checked"; inputs="bytes01|bytes08|bytes16|cwt|deep|senml|tweet" ;;
 final_large) arms="before core core_again hand hand_wide hand_checked"; inputs="floats|floats64|ints|records|strings|twitter" ;;
 widths) arms="core core_again hand hand_wide form_value form_shift form_table form_initial"; inputs=$inputs_of_the_forms ;;
-forms) arms="core core_again hand hand_wide form_value form_out form_padded form_budget form_noinline form_noinline_out"
-	inputs=$inputs_of_the_forms ;;
-*) echo "the set of arms is final_small, final_large, widths or forms" >&2; exit 2 ;;
+forms) arms="core core_again hand hand_wide form_value form_out form_padded form_budget"; inputs=$inputs_of_the_forms ;;
+noinline) arms="core core_again hand hand_wide form_value form_noinline form_noinline_out"; inputs=$inputs_of_the_forms ;;
+*) echo "the set of arms is final_small, final_large, widths, forms or noinline" >&2; exit 2 ;;
 esac
 BEFORE_COMMIT=200bd3b0
 case $operation in heads | skip) ;; *) echo "the kind of work is heads or skip" >&2; exit 2 ;; esac
