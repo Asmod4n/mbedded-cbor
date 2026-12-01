@@ -1,8 +1,9 @@
 #!/bin/bash
 # The part of bench/floor/run.sh that runs in the container, as the user nobody.
 # "build" makes one binary for each arm of floor.cpp, at most four at a time, runs the check of each arm and records
-# what the binaries are. "measure" runs every binary once in each round, in an order that alternates, and keeps a
-# round whose steal is under STEAL_LIMIT_PERCENT of its cpu time.
+# what the binaries are. "measure" runs every binary twice in each round, once in a pass through the arms and once in
+# the pass back, and the round that follows starts from the other end. It keeps a round whose steal is under
+# STEAL_LIMIT_PERCENT of its cpu time.
 # usage: measure.sh <build|measure>, with OPERATION, COMPILER, ROUNDS, LEAST_ROUNDS, MOST_ATTEMPTS, RUN_SECONDS,
 # FLOOR_SAMPLES, FLOOR_LEVEL_THREE_BYTES and GLIBC_TUNABLES in the environment.
 set -u
@@ -78,7 +79,7 @@ read_cpu_time() {
 }
 
 measure() {
-	local kept=0 attempt=0 arm order s0 t0 s1 t1 steal verdict started=$SECONDS runner=""
+	local kept=0 attempt=0 arm pass forward backward order s0 t0 s1 t1 steal verdict started=$SECONDS runner=""
 	[ "$(id -u)" != 0 ] || { echo "the bench never runs as root" >&2; exit 2; }
 	if [ "$(nice -n -10 nice 2> "$out/log/nice")" = -10 ]; then
 		runner="nice -n -10"
@@ -93,14 +94,19 @@ measure() {
 			break
 		fi
 		attempt=$((attempt + 1))
-		order=$arms
-		[ $((attempt % 2)) = 1 ] || order=$(echo $arms | tr ' ' '\n' | tac | tr '\n' ' ')
+		forward=$arms
+		backward=$(echo $arms | tr ' ' '\n' | tac | tr '\n' ' ')
+		[ $((attempt % 2)) = 1 ] || { forward=$backward; backward=$arms; }
 		mkdir -p "$out/attempt$attempt"
 		read -r s0 t0 < <(read_cpu_time)
-		for arm in $order; do
-			$runner "$out/bin/$arm" --benchmark_filter="^$OPERATION/" --benchmark_out_format=json \
-				--benchmark_out="$out/attempt$attempt/$arm.json" > "$out/attempt$attempt/$arm.txt" 2>&1 ||
-				{ echo "the run of $arm failed in attempt $attempt" >&2; tail -n 5 "$out/attempt$attempt/$arm.txt" >&2; exit 1; }
+		pass=0
+		for order in "$forward" "$backward"; do
+			pass=$((pass + 1))
+			for arm in $order; do
+				$runner "$out/bin/$arm" --benchmark_filter="^$OPERATION/" --benchmark_out_format=json \
+					--benchmark_out="$out/attempt$attempt/$arm.$pass.json" > "$out/attempt$attempt/$arm.$pass.txt" 2>&1 ||
+					{ echo "the run of $arm failed in attempt $attempt" >&2; tail -n 5 "$out/attempt$attempt/$arm.$pass.txt" >&2; exit 1; }
+			done
 		done
 		read -r s1 t1 < <(read_cpu_time)
 		[ "$t1" -gt "$t0" ] || { echo "no cpu time passed in attempt $attempt" >&2; exit 1; }
@@ -111,7 +117,7 @@ measure() {
 		else
 			verdict=discarded
 		fi
-		echo "$attempt $verdict $steal $((SECONDS - started)) $order" >> "$out/rounds"
+		echo "$attempt $verdict $steal $((SECONDS - started)) $forward" >> "$out/rounds"
 		echo "attempt $attempt: steal $steal %, $verdict ($kept of $ROUNDS rounds), $((SECONDS - started)) s"
 	done
 }

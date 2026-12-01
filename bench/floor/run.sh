@@ -2,7 +2,7 @@
 # One experiment of the floor bench: one kind of work (heads or skip) with one compiler.
 # Holds /tmp/claude-0/bench.lock from the first build to the last run. Reads the gate from vmstat 1 and
 # ps --sort=-pcpu, never from the load average. Builds each arm of floor.cpp as its own binary in the container
-# localhost/compiler, runs the check of each arm, runs the arms in rounds as the user nobody on all cpus but one, and
+# localhost/compiler, runs the check of each arm, runs each arm twice in each round as the user nobody on all cpus but one, and
 # writes one file bench/results/floor-<kind>-<compiler>-<UTC time>.json. The experiment ends within EXPERIMENT_SECONDS.
 # usage: run.sh <heads|skip> <g++-16|clang++-23>
 set -eu -o pipefail
@@ -20,7 +20,7 @@ STEAL_LIMIT_PERCENT=3
 ROUNDS=9
 LEAST_ROUNDS=7
 MOST_ATTEMPTS=12
-SAMPLES=60
+SAMPLES=30
 BYTES_PER_KIBIBYTE=1024
 image=localhost/compiler
 tunables=glibc.malloc.trim_threshold=1073741824:glibc.malloc.top_pad=268435456:glibc.malloc.mmap_threshold=33554432

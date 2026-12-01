@@ -7,6 +7,9 @@
 # are split into two halves in many ways, and each split gives the difference of the two medians. The noise is the
 # difference that 95 of 100 splits stay under. One process of a binary can be about 15 % slower than the next process
 # of the same binary, so the one difference between the two builds says too little.
+# A run compares four arms with a check against the floor in each of its rows. So that all these comparisons together
+# stay under the noise in about 95 of 100 runs of equal arms, the validity of a row takes the largest difference of
+# all splits (Bonferroni).
 # Reads every head of each message a second time here, from RFC 8949 section 3, and compares the CRC32C.
 # usage: python3 -I summarize.py <run directory> <directory of .cbor files> <result file>
 import glob
@@ -111,7 +114,7 @@ def rounds_of(run):
     for line in read(os.path.join(run, "rounds")).splitlines():
         attempt, verdict, steal, seconds, *order = line.split()
         rounds.append({"attempt": int(attempt), "kept": verdict == "kept", "steal_percent_of_cpu_time": float(steal),
-                       "seconds_since_the_first_run": int(seconds), "order": order})
+                       "seconds_since_the_first_run": int(seconds), "order_of_the_first_pass": order})
     return rounds
 
 
@@ -121,18 +124,17 @@ def cells_of(run, rounds):
         if not r["kept"]:
             continue
         for arm in ARMS:
-            data = json.load(open(os.path.join(run, "attempt%d" % r["attempt"], arm + ".json")))
-            for b in data["benchmarks"]:
-                if b.get("run_type") != "iteration":
-                    continue
-                _, name, row = b["run_name"].split("/")[:3]
-                cell = cells.setdefault(name, {}).setdefault(row, {}).setdefault(arm, {
-                    "ns_per_message": {}, "minor_faults": 0, "major_faults": 0,
-                    "messages_per_sample": int(b["messages"]), "message_bytes": int(b["message_bytes"])})
-                cell["ns_per_message"].setdefault(r["attempt"], []).append(
-                    round(b["real_time"] / b["messages"], 3))
-                cell["minor_faults"] += int(b["minor_faults"])
-                cell["major_faults"] += int(b["major_faults"])
+            for process in sorted(glob.glob(os.path.join(run, "attempt%d" % r["attempt"], arm + ".*.json"))):
+                for b in json.load(open(process))["benchmarks"]:
+                    if b.get("run_type") != "iteration":
+                        continue
+                    _, name, row = b["run_name"].split("/")[:3]
+                    cell = cells.setdefault(name, {}).setdefault(row, {}).setdefault(arm, {
+                        "ns_per_message": {}, "minor_faults": 0, "major_faults": 0,
+                        "messages_per_sample": int(b["messages"]), "message_bytes": int(b["message_bytes"])})
+                    cell["ns_per_message"].setdefault(process, []).append(round(b["real_time"] / b["messages"], 3))
+                    cell["minor_faults"] += int(b["minor_faults"])
+                    cell["major_faults"] += int(b["major_faults"])
     return cells
 
 
@@ -152,7 +154,7 @@ def aa_noise_percent(processes):
         differences.append(abs(percent(statistics.median(all_samples(shuffled[:half])),
                                        statistics.median(all_samples(shuffled[half:])))))
     differences.sort()
-    return differences[len(differences) * SPLITS_UNDER_THE_NOISE_PERCENT // 100 - 1]
+    return differences[len(differences) * SPLITS_UNDER_THE_NOISE_PERCENT // 100 - 1], differences[-1]
 
 
 def row_of(arms):
@@ -172,12 +174,12 @@ def row_of(arms):
                             "ns_per_message_of_each_sample_by_process": processes}
     median = {arm: out["arms"][arm]["median_ns_per_message"] for arm in out["arms"]}
     floor_arm = min(UNCHECKED_ARMS, key=lambda arm: median[arm])
-    noise = aa_noise_percent(list(arms["library"]["ns_per_message"].values()) +
-                             list(arms["library_again"]["ns_per_message"].values()))
-    under = [arm for arm in CHECKED_ARMS if percent(median[floor_arm], median[arm]) > noise]
+    noise, widest = aa_noise_percent(list(arms["library"]["ns_per_message"].values()) +
+                                     list(arms["library_again"]["ns_per_message"].values()))
+    under = [arm for arm in CHECKED_ARMS if percent(median[floor_arm], median[arm]) > widest]
     out.update({"floor_arm": floor_arm, "floor_median_ns_per_message": median[floor_arm],
                 "percent_above_the_floor": {arm: percent(median[arm], median[floor_arm]) for arm in median},
-                "aa_noise_percent": noise,
+                "aa_noise_percent": noise, "aa_noise_of_all_splits_percent": widest,
                 "library_again_above_library_percent": percent(median["library_again"], median["library"]),
                 "checked_arms_under_the_floor_by_more_than_the_noise": under,
                 "floor": "VALID" if not under else "NOT VALID"})
@@ -196,7 +198,7 @@ def main():
                  if r["floor"] != "VALID"]
     reasons = []
     if not_valid:
-        reasons.append("a checked arm is under the floor by more than the A/A noise in: " + ", ".join(not_valid))
+        reasons.append("a checked arm is under the floor by more than the A/A noise of all splits in: " + ", ".join(not_valid))
     if kept < int(host["least_rounds"]):
         reasons.append("%d rounds were kept, fewer than %s" % (kept, host["least_rounds"]))
     if not check["passed"]:
@@ -217,7 +219,8 @@ def main():
         "name": host["name"], "time": host["time"], "commit": host["commit"],
         "bench": ["bench/floor/floor.cpp", "bench/floor/run.sh", "bench/floor/measure.sh", "bench/floor/summarize.py"],
         "what": kind + "; each message is one file of bench/docs",
-        "how": "Each arm is its own binary. In each round every binary runs once, in an order that alternates. One "
+        "how": "Each arm is its own binary. In each round every binary runs twice as a process of its own: once in a "
+               "pass through the arms and once in the pass back; the round that follows starts from the other end. One "
                "sample is one timed call that reads the messages of about 1 MiB one after the other (at least one "
                "message); the time of a sample divided by its messages is ns per message. The first 5 calls of each "
                "row in each process are dropped. The cold row reads copies of the message that lie one after the "
@@ -229,9 +232,11 @@ def main():
                "A/A noise of a row: the processes of library and library_again run the same code; they are split "
                "into two halves in %d ways, each split gives the difference of the two medians, and the noise is "
                "the difference that %d of 100 splits stay under. A row is VALID when no arm with a check is under "
-               "the floor by more than that noise." % (SPLITS_OF_THE_AA_PROCESSES, SPLITS_UNDER_THE_NOISE_PERCENT),
+               "the floor by more than the largest difference of all splits: a run makes four such comparisons in "
+               "each row, and the largest difference keeps all of them together under the noise in about 95 of 100 "
+               "runs of equal arms." % (SPLITS_OF_THE_AA_PROCESSES, SPLITS_UNDER_THE_NOISE_PERCENT),
         "arms": ARM_IS, "floor": "VALID" if not reasons else "NOT VALID", "not_valid_because": reasons,
-        "rounds_kept": kept, "rounds": rounds, "check": check, "rows": rows, "context": context,
+        "rounds_kept": kept, "processes_of_each_arm": 2 * kept, "rounds": rounds, "check": check, "rows": rows, "context": context,
     }, open(result, "w"), indent=1)
     print("%s: floor %s; %d rounds kept; check %s" % (host["name"], "VALID" if not reasons else "NOT VALID: " +
                                                          "; ".join(reasons), kept,
@@ -242,7 +247,7 @@ def main():
             print("%-9s %-4s floor %-9s %10.1f ns | %s | A/A %.2f %% | %s" % (
                 name, row, r["floor_arm"], r["floor_median_ns_per_message"],
                 " ".join("%s %+.1f%%" % (arm, r["percent_above_the_floor"][arm]) for arm in ARMS if arm in m),
-                r["aa_noise_percent"], r["floor"]))
+                r["aa_noise_percent"], r["floor"] + " (all splits %.2f %%)" % r["aa_noise_of_all_splits_percent"]))
 
 
 main()
