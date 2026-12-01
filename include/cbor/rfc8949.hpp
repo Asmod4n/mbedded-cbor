@@ -155,8 +155,6 @@ class rfc8949
 
     friend class sequence_reader;
 
-    friend class detail::well_formedness;
-
     friend class detail::extended_diagnostic_notation;
 
     friend class detail::edn_text;

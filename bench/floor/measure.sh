@@ -29,6 +29,7 @@ build_arm() {
 	local arm=$1 library="" include=/include
 	[ "$arm" = tinycbor ] && library=-ltinycbor
 	[ "$arm" = before ] && include=/run-dir/before/include
+	case $arm in form_*) include=/run-dir/forms/include ;; esac
 	"$COMPILER" $flags $(warnings_for "$COMPILER") $(define_of "$arm") -DARM_NAME="\"$arm\"" -I"$include" \
 		/floor/floor.cpp $library -lbenchmark -lpthread -o "$out/bin/$arm" 2> "$out/log/build.$arm"
 }

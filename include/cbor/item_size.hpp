@@ -100,22 +100,7 @@ class well_formedness
 
     friend class cbor::sequence;
 
-    friend class detail::validity;
-
     friend struct cbor::lazy;
-
-    friend struct cbor::lazy_elements;
-
-    friend struct cbor::lazy_entries;
-
-    friend class cbor::path;
-
-    friend class detail::canonical_ids;
-
-    template <bool>
-    friend class detail::basic_generic;
-
-    friend class detail::reflection;
 };
 
 }

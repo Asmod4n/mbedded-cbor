@@ -2,6 +2,8 @@
 #include "owned_copy.hpp"
 
 #include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -100,4 +102,108 @@ TEST_CASE("item_size: an array and a map of 100000 data items are read in one pa
 TEST_CASE("item_size: the size of an item is a std::size_t")
 {
     CHECK((std::is_same_v<decltype(cbor::item_size(""sv)), cbor::result<std::size_t>>));
+}
+
+// The head reader of the library has a wide read for a head with nine bytes left and an exact read near the
+// end of the input. Both read every initial byte as RFC 8949 section 3 says. The expectation is written here
+// from the text of the RFC: an additional information up to 23 is the argument, 24 to 27 give an argument of
+// 1, 2, 4 or 8 bytes, 28 to 30 are not well-formed, and 31 is an indefinite length for the major types 2 to 5
+// and not well-formed for the others. Each input, whole and cut at each length, lies in a buffer of its exact
+// size, so the sanitizer sees a read past the input. Bytes after the item take the whole input to the wide read.
+TEST_CASE("item_size: every initial byte, whole, cut at every length and with bytes after it")
+{
+    constexpr unsigned initial_bytes = 256;
+    constexpr unsigned values_of_additional_information = 32;
+    constexpr unsigned greatest_immediate_argument = 23;
+    constexpr unsigned first_reserved_information = 28;
+    constexpr unsigned indefinite_length = 31;
+    constexpr unsigned first_information_with_argument_bytes = 24;
+    constexpr unsigned major_byte_string = 2;
+    constexpr unsigned major_text_string = 3;
+    constexpr unsigned major_array = 4;
+    constexpr unsigned major_map = 5;
+    constexpr unsigned major_tag = 6;
+    constexpr unsigned major_simple = 7;
+    constexpr unsigned least_simple_value_with_one_byte = 32;
+    constexpr std::size_t bytes_after_the_item = 9;
+    for (unsigned initial = 0; initial < initial_bytes; ++initial) {
+        unsigned const major = initial / values_of_additional_information;
+        unsigned const information = initial % values_of_additional_information;
+        std::string item(1, static_cast<char>(initial));
+        if (information >= first_reserved_information) {
+            error const expected = information == indefinite_length && major >= major_byte_string && major <= major_map
+                                       ? error::indefinite_length
+                                       : error::syntax_error;
+            CHECK_EQ(cbor::item_size(item), std::unexpected(expected));
+            CHECK_EQ(cbor::item_size(item + std::string(bytes_after_the_item, '\0')), std::unexpected(expected));
+            continue;
+        }
+        unsigned argument = information;
+        if (information > greatest_immediate_argument) {
+            argument = least_simple_value_with_one_byte;
+            std::size_t argument_size = 1;
+            for (unsigned doubling = first_information_with_argument_bytes; doubling < information; ++doubling)
+                argument_size += argument_size;
+            item += std::string(argument_size - 1, '\0') + static_cast<char>(argument);
+        }
+        std::size_t const head_size = item.size();
+        std::size_t items_inside = 0;
+        if (major == major_byte_string || major == major_text_string)
+            item += std::string(argument, 'x');
+        else if (major == major_array)
+            items_inside = argument;
+        else if (major == major_map)
+            items_inside = std::size_t{argument} + argument;
+        else if (major == major_tag)
+            items_inside = 1;
+        item += std::string(items_inside, '\0');
+        CAPTURE(initial);
+        CHECK_EQ(cbor::item_size(item), item.size());
+        CHECK_EQ(cbor::item_size(item + std::string(bytes_after_the_item, '\xff')), item.size());
+        for (std::size_t length = 0; length < item.size(); ++length) {
+            std::string const cut = item.substr(0, length);
+            CHECK_EQ(cbor::item_size(cut), std::unexpected(error::too_little_data));
+        }
+        if (major == major_simple && information == first_information_with_argument_bytes) {
+            std::string reserved = item.substr(0, head_size);
+            reserved.back() = static_cast<char>(least_simple_value_with_one_byte - 1);
+            CHECK_EQ(cbor::item_size(reserved), std::unexpected(error::syntax_error));
+            CHECK_EQ(cbor::item_size(reserved + std::string(bytes_after_the_item, '\0')),
+                     std::unexpected(error::syntax_error));
+        }
+    }
+}
+
+// An argument of 2^32, 2^63 or 2^64-1 is a value that item_size reads, and it is a length or a count that no
+// input holds. As a length or a count it is too_little_data and never a step past the input, also where a
+// std::size_t has 32 bits. The counts of nested arrays are summed: 100 arrays in 200 bytes, with the counts
+// 100, 99, 98 and so on, hold fewer items than they claim, and each count alone fits the bytes left.
+TEST_CASE("item_size: a great argument as a value, a length and a count, and nested counts")
+{
+    constexpr unsigned bits_per_byte = 8;
+    constexpr unsigned argument_bytes = 8;
+    constexpr unsigned char unsigned_with_eight_bytes = 0x1b;
+    constexpr unsigned char byte_string_with_eight_bytes = 0x5b;
+    constexpr unsigned char text_string_with_eight_bytes = 0x7b;
+    constexpr unsigned char array_with_eight_bytes = 0x9b;
+    constexpr unsigned char map_with_eight_bytes = 0xbb;
+    constexpr unsigned char array_with_one_byte = 0x98;
+    constexpr unsigned nested_arrays = 100;
+    for (std::uint64_t const argument :
+         {std::uint64_t{1} << 32, std::uint64_t{1} << 63, std::numeric_limits<std::uint64_t>::max()}) {
+        std::string wire;
+        for (unsigned byte = argument_bytes; byte > 0; --byte)
+            wire += static_cast<char>(argument >> (bits_per_byte * (byte - 1)));
+        CHECK_EQ(cbor::item_size(std::string(1, static_cast<char>(unsigned_with_eight_bytes)) + wire), 9u);
+        for (unsigned char const initial :
+             {byte_string_with_eight_bytes, text_string_with_eight_bytes, array_with_eight_bytes, map_with_eight_bytes}) {
+            std::string const head = std::string(1, static_cast<char>(initial)) + wire;
+            CHECK_EQ(cbor::item_size(head), std::unexpected(error::too_little_data));
+            CHECK_EQ(cbor::item_size(head + std::string(nested_arrays, '\0')), std::unexpected(error::too_little_data));
+        }
+    }
+    std::string nested;
+    for (unsigned count = nested_arrays; count > 0; --count)
+        nested += std::string(1, static_cast<char>(array_with_one_byte)) + static_cast<char>(count);
+    CHECK_EQ(cbor::item_size(nested), std::unexpected(error::too_little_data));
 }

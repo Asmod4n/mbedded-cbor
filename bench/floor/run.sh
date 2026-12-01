@@ -3,7 +3,8 @@
 # The set "final" compares cbor::item_size of this tree (core) with cbor::item_size of commit 200bd3b0 (before),
 # built fresh from that commit in this run, with the readers of floor.cpp and with TinyCBOR. The set "widths"
 # compares the forms that choose the size of an argument. The set "forms" compares the other open forms of the
-# read core. Each set holds the A/A pair core and core_again and the two readers with no check.
+# read core; forms.patch adds these forms to a copy of include/ in the directory of the run, and the tree
+# holds none of them. Each set holds the A/A pair core and core_again and the two readers with no check.
 # Holds /tmp/claude-0/bench.lock from the first build to the last run. Reads the gate from vmstat 1 and
 # ps --sort=-pcpu, never from the load average. Builds each arm of floor.cpp as its own binary in the container
 # localhost/compiler, runs the check of each arm, runs each arm twice in each round as the user nobody on all cpus but one, and
@@ -50,6 +51,9 @@ run=/tmp/claude-0/floor-bench/$name-$stamp
 mkdir -p "$run/before"
 chmod 777 "$run"
 git -C "$repo" archive "$BEFORE_COMMIT" include | tar -x -C "$run/before"
+mkdir -p "$run/forms"
+cp -r "$repo/include" "$run/forms/include"
+patch -s -d "$run/forms" -p1 < "$here/forms.patch"
 
 gate() {
 	local file=$1 busy

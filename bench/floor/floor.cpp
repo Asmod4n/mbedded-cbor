@@ -7,7 +7,9 @@
 // prints the count and the CRC32C of the heads that the arm read, and the result of a cut message. The mode
 // "count:<input>" runs one call of each kind of work on that message, for a count of instructions.
 // An arm of ARM_FORM is the loop of cbor::item_size, written here over the read core of the library, with one
-// open form of the core that FORM names: how a head comes back, how the size of an argument is chosen, how a
+// open form of the core that FORM names. The forms are no part of the library: run.sh adds them with
+// forms.patch to a copy of include/ in the directory of the run, and only an arm of ARM_FORM builds with that
+// copy. The forms are: how a head comes back, how the size of an argument is chosen, how a
 // short input is read, where the kind of an error lies, and whether the reads are inlined.
 // FLOOR_HUGE_PAGES=1 asks the kernel for huge pages under the cold buffer. FLOOR_SAMPLE_BYTES sets the bytes
 // that one sample reads. The cold buffer is written by copies that double it; FLOOR_FILL=message_by_message
@@ -530,18 +532,18 @@ template <class Heads, class Form>
             return {};
         unsigned const major = h.major();
         heads.add(major, h.argument);
-        if (major == head::major_byte_string || major == head::major_text_string) {
+        if (major == major_byte_string || major == major_text_string) {
             c = Form::skip(std::move(rest), h.argument, work);
             if (!c) [[unlikely]]
                 return {};
-        } else if (major == head::major_array || major == head::major_map) {
-            bool const fits = major == head::major_map ? open.add_pairs(h.argument, rest) : open.add(h.argument, rest);
+        } else if (major == major_array || major == major_map) {
+            bool const fits = major == major_map ? open.add_pairs(h.argument, rest) : open.add(h.argument, rest);
             if (!fits) [[unlikely]] {
                 c = Form::fail(work);
                 return {};
             }
             c = std::move(rest);
-        } else if (major == head::major_tag) {
+        } else if (major == major_tag) {
             if (!open.add(1, rest)) [[unlikely]] {
                 c = Form::fail(work);
                 return {};

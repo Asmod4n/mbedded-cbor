@@ -1,0 +1,246 @@
+--- a/include/cbor/core.hpp	2026-12-01 05:13:06.737725033 +0000
++++ b/include/cbor/core.hpp	2026-12-01 05:13:06.737801766 +0000
+@@ -137,6 +137,13 @@
+         return true;
+     }
+ 
++    [[nodiscard, gnu::cold]] constexpr cursor fail(error kind) noexcept;
++
++    constexpr error kind_of_failure() const noexcept
++    {
++        return failure;
++    }
++
+ private:
+     explicit constexpr budget(std::size_t const bytes_of_input) noexcept : work_left{work_for(bytes_of_input)}
+     {
+@@ -149,9 +156,13 @@
+     }
+ 
+     std::uint64_t work_left;
++    error failure{};
+ 
+     template <class Read>
+     friend constexpr auto read_with_new_budget(std::span<std::byte const> input, Read const &read) noexcept;
++
++    template <class Read>
++    friend constexpr auto read_a_padded_copy(std::span<std::byte const> input, Read const &read) noexcept;
+ };
+ 
+ class cursor
+@@ -222,6 +233,19 @@
+         return at != nullptr ? fail(error::too_little_data) : cursor{at, end};
+     }
+ 
++    template <std::size_t N>
++    constexpr fixed<N> block_in_a_padded_copy() const noexcept
++    {
++        return fixed<N>{at};
++    }
++
++    friend class budget;
++
++    template <class Read>
++    friend constexpr auto read_a_padded_copy(std::span<std::byte const> input, Read const &read) noexcept;
++
++    friend constexpr taken<head> read_head_in_a_padded_copy(cursor c) noexcept;
++
+     std::byte const *at;
+     std::byte const *end;
+ };
+@@ -247,6 +271,12 @@
+     return {cursor{at + static_cast<std::size_t>(n), end}, bytes{at, at + static_cast<std::size_t>(n)}};
+ }
+ 
++constexpr cursor budget::fail(error const kind) noexcept
++{
++    failure = kind;
++    return {nullptr, nullptr};
++}
++
+ template <class Read>
+ constexpr auto read_with_new_budget(std::span<std::byte const> const input, Read const &read) noexcept
+ {
+@@ -397,6 +427,182 @@
+     return refuse_head(h);
+ }
+ 
++[[nodiscard, gnu::cold, gnu::noinline]] constexpr cursor read_head_near_end_into(cursor c, head &out) noexcept
++{
++    auto [rest, h] = read_head_near_end(std::move(c));
++    out = h;
++    return std::move(rest);
++}
++
++template <std::unsigned_integral Argument>
++[[nodiscard, gnu::always_inline]] constexpr cursor
++read_argument_into(cursor c, fixed<head::widest_size> const wide, std::uint8_t const initial, head &out) noexcept
++{
++    out = head{wide.part<head::initial_byte_size, sizeof(Argument)>().template big_endian<Argument>(), initial};
++    if (out.is_reserved_simple_value()) [[unlikely]] {
++        out = head{};
++        return cursor::fail(error::syntax_error);
++    }
++    return std::move(c).skip(head::initial_byte_size + sizeof(Argument));
++}
++
++[[nodiscard, gnu::always_inline]] constexpr cursor read_head_into(cursor c, head &out) noexcept
++{
++    fixed<head::widest_size> wide;
++    if (!c.peek(wide)) [[unlikely]]
++        return read_head_near_end_into(std::move(c), out);
++    std::uint8_t const initial = std::to_integer<std::uint8_t>(wide.byte<0>());
++    unsigned const info = initial & head::additional_information_mask;
++    if (info < head::one_byte_argument) {
++        out = head{info, initial};
++        return std::move(c).skip(head::initial_byte_size);
++    }
++    if (info < head::four_byte_argument) {
++        if (info == head::one_byte_argument)
++            return read_argument_into<std::uint8_t>(std::move(c), wide, initial, out);
++        return read_argument_into<std::uint16_t>(std::move(c), wide, initial, out);
++    }
++    if (info == head::four_byte_argument)
++        return read_argument_into<std::uint32_t>(std::move(c), wide, initial, out);
++    if (info == head::eight_byte_argument) [[likely]]
++        return read_argument_into<std::uint64_t>(std::move(c), wide, initial, out);
++    out = head{};
++    return std::move(refuse_head(head{0, initial}).rest);
++}
++
++[[nodiscard, gnu::always_inline]] constexpr taken<head> read_head_by_shift(cursor c) noexcept
++{
++    fixed<head::widest_size> wide;
++    if (!c.peek(wide)) [[unlikely]]
++        return read_head_near_end(std::move(c));
++    std::uint8_t const initial = std::to_integer<std::uint8_t>(wide.byte<0>());
++    unsigned const info = initial & head::additional_information_mask;
++    if (info < head::one_byte_argument)
++        return {std::move(c).skip(head::initial_byte_size), head{info, initial}};
++    if (info > head::eight_byte_argument) [[unlikely]]
++        return refuse_head(head{0, initial});
++    std::size_t const argument_size = std::size_t{1} << (info - head::one_byte_argument);
++    unsigned const unused_bits = bits_per_byte * static_cast<unsigned>(sizeof(std::uint64_t) - argument_size);
++    head const h{wide.part<head::initial_byte_size, sizeof(std::uint64_t)>().big_endian<std::uint64_t>() >> unused_bits,
++                 initial};
++    if (h.is_reserved_simple_value()) [[unlikely]]
++        return refuse_head(h);
++    return {std::move(c).skip(head::initial_byte_size + argument_size), h};
++}
++
++struct width_of_a_head {
++    std::uint8_t size;
++    std::uint8_t unused_bits;
++};
++
++template <std::size_t Heads>
++constexpr std::array<width_of_a_head, Heads> widths_of_heads() noexcept
++{
++    std::array<width_of_a_head, Heads> widths{};
++    unsigned initial = 0;
++    for (width_of_a_head &w : widths) {
++        unsigned const info = initial & head::additional_information_mask;
++        std::size_t const argument_size = info < head::one_byte_argument     ? 0
++                                          : info <= head::eight_byte_argument ? std::size_t{1} << (info - head::one_byte_argument)
++                                                                              : sizeof(std::uint64_t);
++        w.size = info > head::eight_byte_argument ? std::uint8_t{0}
++                                                  : static_cast<std::uint8_t>(head::initial_byte_size + argument_size);
++        w.unused_bits = argument_size == 0
++                            ? std::uint8_t{0}
++                            : static_cast<std::uint8_t>(bits_per_byte * (sizeof(std::uint64_t) - argument_size));
++        ++initial;
++    }
++    return widths;
++}
++
++inline constexpr auto widths_by_additional_information =
++    widths_of_heads<std::size_t{1} << head::additional_information_bits>();
++
++inline constexpr auto widths_by_initial_byte = widths_of_heads<std::size_t{1} << bits_per_byte>();
++
++template <std::size_t Heads>
++[[nodiscard, gnu::always_inline]] constexpr taken<head>
++read_head_by(std::array<width_of_a_head, Heads> const &widths, std::size_t const index, cursor c,
++             fixed<head::widest_size> const wide, std::uint8_t const initial) noexcept
++{
++    width_of_a_head const w = widths[index];
++    if (w.size == 0) [[unlikely]]
++        return refuse_head(head{0, initial});
++    std::uint64_t const great =
++        wide.part<head::initial_byte_size, sizeof(std::uint64_t)>().big_endian<std::uint64_t>() >> w.unused_bits;
++    head const h{w.size == head::initial_byte_size ? initial & head::additional_information_mask : great, initial};
++    if (h.is_reserved_simple_value()) [[unlikely]]
++        return refuse_head(h);
++    return {std::move(c).skip(w.size), h};
++}
++
++[[nodiscard, gnu::always_inline]] constexpr taken<head> read_head_by_table(cursor c) noexcept
++{
++    fixed<head::widest_size> wide;
++    if (!c.peek(wide)) [[unlikely]]
++        return read_head_near_end(std::move(c));
++    std::uint8_t const initial = std::to_integer<std::uint8_t>(wide.byte<0>());
++    return read_head_by(widths_by_additional_information, initial & head::additional_information_mask, std::move(c),
++                        wide, initial);
++}
++
++[[nodiscard, gnu::always_inline]] constexpr taken<head> read_head_by_initial_byte(cursor c) noexcept
++{
++    fixed<head::widest_size> wide;
++    if (!c.peek(wide)) [[unlikely]]
++        return read_head_near_end(std::move(c));
++    std::uint8_t const initial = std::to_integer<std::uint8_t>(wide.byte<0>());
++    return read_head_by(widths_by_initial_byte, initial, std::move(c), wide, initial);
++}
++
++inline constexpr std::size_t longest_input_of_a_padded_copy = 16;
++
++template <class Read>
++constexpr auto read_a_padded_copy(std::span<std::byte const> const input, Read const &read) noexcept
++{
++    static_assert(noexcept(read(std::declval<cursor>(), std::declval<budget &>())),
++                  "A read of bytes throws nothing.");
++    std::array<std::byte, longest_input_of_a_padded_copy + sizeof(std::uint64_t)> copy{};
++    std::size_t const size = std::min(input.size(), longest_input_of_a_padded_copy);
++    std::copy_n(input.begin(), size, copy.begin());
++    budget work{size};
++    return read(cursor{copy.data(), copy.data() + size}, work);
++}
++
++[[nodiscard, gnu::always_inline]] constexpr taken<head> read_head_in_a_padded_copy(cursor c) noexcept
++{
++    if (c.left() == 0) [[unlikely]]
++        return read_head_near_end(std::move(c));
++    fixed<head::widest_size> const wide = c.block_in_a_padded_copy<head::widest_size>();
++    std::uint8_t const initial = std::to_integer<std::uint8_t>(wide.byte<0>());
++    unsigned const info = initial & head::additional_information_mask;
++    if (info < head::one_byte_argument)
++        return {std::move(c).skip(head::initial_byte_size), head{info, initial}};
++    if (info < head::four_byte_argument) {
++        if (info == head::one_byte_argument)
++            return read_argument<std::uint8_t>(std::move(c), wide, initial);
++        return read_argument<std::uint16_t>(std::move(c), wide, initial);
++    }
++    if (info == head::four_byte_argument)
++        return read_argument<std::uint32_t>(std::move(c), wide, initial);
++    if (info == head::eight_byte_argument) [[likely]]
++        return read_argument<std::uint64_t>(std::move(c), wide, initial);
++    return refuse_head(head{0, initial});
++}
++
++[[nodiscard, gnu::cold, gnu::noinline]] constexpr cursor keep_the_kind_in_the_budget(cursor failed, budget &work) noexcept
++{
++    return work.fail(failed.kind());
++}
++
++[[nodiscard, gnu::always_inline]] constexpr taken<head> read_head_with_the_kind_in_the_budget(cursor c, budget &work) noexcept
++{
++    auto [rest, h] = read_head(std::move(c));
++    if (!rest) [[unlikely]]
++        return {keep_the_kind_in_the_budget(std::move(rest), work), head{}};
++    return {std::move(rest), h};
++}
++
+ static_assert(sizeof(cursor) == 2 * sizeof(std::byte const *) && std::is_trivially_copyable_v<cursor> &&
+                   !std::is_copy_constructible_v<cursor> && !std::is_copy_assignable_v<cursor> &&
+                   std::is_nothrow_move_constructible_v<cursor> && std::is_nothrow_move_assignable_v<cursor>,

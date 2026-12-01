@@ -45,7 +45,6 @@ class edn_text;
 template <bool Reflected>
 class basic_generic;
 class reflection;
-class well_formedness;
 
 namespace dom
 {
@@ -859,8 +858,6 @@ class heads
     friend class cbor::sequence_reader;
 
     friend class detail::encoding;
-
-    friend class detail::well_formedness;
 
     friend class detail::extended_diagnostic_notation;
 
