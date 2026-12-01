@@ -35,7 +35,6 @@
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <utility>
 #include <vector>
 
 #include <nmmintrin.h>
@@ -173,20 +172,16 @@ template <class Argument>
         return {major, additional_information, initial_byte_size};
     std::string_view after_initial_byte = encoded;
     after_initial_byte.remove_prefix(initial_byte_size);
-    switch (additional_information) {
-    case one_byte_argument:
-        return read_head_with<std::uint8_t>(major, after_initial_byte);
-    case two_byte_argument:
+    if (additional_information < four_byte_argument) {
+        if (additional_information == one_byte_argument)
+            return read_head_with<std::uint8_t>(major, after_initial_byte);
         return read_head_with<std::uint16_t>(major, after_initial_byte);
-    case four_byte_argument:
-        return read_head_with<std::uint32_t>(major, after_initial_byte);
-    case eight_byte_argument:
-        return read_head_with<std::uint64_t>(major, after_initial_byte);
-    default:
-        if (checked)
-            return {};
-        std::unreachable();
     }
+    if (additional_information == four_byte_argument)
+        return read_head_with<std::uint32_t>(major, after_initial_byte);
+    if (checked && additional_information != eight_byte_argument) [[unlikely]]
+        return {};
+    return read_head_with<std::uint64_t>(major, after_initial_byte);
 }
 
 #endif
