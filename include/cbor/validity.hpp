@@ -556,10 +556,6 @@ public:
         return {};
     }
 
-    template <class First, class Second>
-    static std::expected<bool, error> keys_equivalent(First const &first, offset first_at,
-                                                      Second const &second, offset second_at);
-
     static constexpr error writer_error(std::errc const e) noexcept
     {
         if (e == std::errc::no_buffer_space)

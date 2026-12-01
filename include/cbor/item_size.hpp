@@ -96,7 +96,7 @@ class well_formedness
     {
         auto const size_of_the_item = [size = encoded.size()] [[gnu::always_inline]] (
                                           cursor c, budget &) noexcept -> std::expected<std::size_t, error> {
-            cursor const after = skip_item(std::move(c));
+            cursor const after = skip_item<true>(std::move(c));
             if (!after) [[unlikely]]
                 return std::unexpected(after.kind());
             return size - after.left();
@@ -114,6 +114,18 @@ class well_formedness
     friend class basic_generic;
 
     friend class reflection;
+
+    friend struct cbor::lazy_elements;
+
+    friend struct cbor::lazy_entries;
+
+    friend class cbor::path;
+
+    friend class cbor::sequence_reader;
+
+    friend class validity;
+
+    friend class canonical_ids;
 };
 
 }

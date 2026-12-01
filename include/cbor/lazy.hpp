@@ -154,11 +154,7 @@ public:
      * The bytes stay alive as long as the lazy lives.
      * A lazy that holds no top-level item gives an empty view.
      */
-    std::string_view encoded() const
-    {
-        return detail::validity::subspan(top_level.encoded,
-                                         detail::validity::offset{std::min(offset, top_level.encoded.size())});
-    }
+    std::string_view encoded() const;
 
     /**
      * @brief Makes the lazy of the top-level item in the bytes, in place.
@@ -628,11 +624,26 @@ public:
     result<owning<item>> to_item() const;
 
 private:
+    struct resolved {
+        top_level_item source;
+        detail::heads::head h;
+        std::size_t content_at;
+        detail::validity::offset item_at;
+    };
+
+    struct typed_array_bytes {
+        std::size_t offset;
+        detail::bytes bytes;
+    };
+
+    template <class T>
+    static std::expected<T, error> finish(detail::taken<T> read);
+
     template <borrowed_range_of_bytes Encoded>
-    static std::expected<lazy, error> view_or_error(std::shared_ptr<void const> owner, Encoded const &encoded);
+    static lazy view_top_level_item(std::shared_ptr<void const> owner, Encoded const &encoded);
 
     template <owning_range_of_bytes Encoded>
-    static std::expected<lazy, error> view_or_error(std::shared_ptr<Encoded const> owner);
+    static lazy view_top_level_item(std::shared_ptr<Encoded const> owner);
 
     std::expected<owning<item>, error> to_item_or_error() const;
 
@@ -649,8 +660,6 @@ private:
 
     std::expected<std::uint64_t, error> size_or_error() const;
 
-    std::expected<bool, error> empty_or_error() const;
-
     std::expected<cbor::type, error> type_or_error() const;
 
     std::expected<lazy_elements, error> elements_or_error() const;
@@ -661,53 +670,65 @@ private:
         requires scalar_result<T> || view_result<T> || std::same_as<T, float> || std::same_as<T, std::string>
     std::expected<std::conditional_t<view_result<T>, ref<T>, T>, error> get_or_error() const;
 
-    template <class Entries = lazy_entries>
-    std::expected<typename Entries::iterator, error> find(std::string_view key) const;
-
+    std::expected<resolved, error> resolve_or_error() const;
 
     void throw_logic_error_if_no_top_level(char const *message) const;
 
-    struct resolved;
+    static detail::cursor read_from(std::string_view encoded, std::size_t offset, detail::budget &work) noexcept;
 
-    static std::expected<resolved, error> resolve_container(top_level_item source, detail::validity::offset offset);
+    static std::string_view substr(std::string_view bytes, std::size_t at, std::size_t size) noexcept;
 
-    static std::expected<resolved, error> resolve_tag_content(top_level_item source, detail::validity::offset offset);
+    static detail::taken<detail::heads::head> read_head_within_limits(detail::cursor c) noexcept;
 
-    struct tag_content {
-        detail::validity::offset offset;
-        std::string_view bytes;
-    };
+    static std::size_t pass_self_described_cbor_tags(std::string_view encoded, std::size_t at,
+                                                     detail::budget &work) noexcept;
 
-    static std::expected<tag_content, error> read_typed_array_bytes(resolved const &found);
+    static detail::taken<resolved> resolve_container(top_level_item source, std::size_t offset,
+                                                     detail::budget &work);
 
-    static std::expected<std::string_view, error> read_typed_array_element(lazy const &node);
+    static detail::taken<resolved> resolve_tag_content(top_level_item source, std::size_t offset,
+                                                       detail::budget &work);
 
-    static std::expected<resolved, error> resolve(lazy const &node);
+    static detail::taken<resolved> resolve(lazy const &node, detail::budget &work);
+
+    static detail::heads::head head_of_typed_array_element(std::uint64_t tag, detail::bytes element) noexcept;
+
+    static detail::taken<typed_array_bytes> read_typed_array_bytes(resolved const &found, detail::budget &work);
+
+    static detail::taken<detail::bytes> read_byte_string_of_tag(std::uint64_t tag, detail::cursor content) noexcept;
+
+    static std::optional<detail::heads::head> convert_bignum_to_integer(std::uint64_t tag,
+                                                                        detail::bytes magnitude) noexcept;
+
+    static detail::taken<bool> integer_key_equivalent(detail::cursor content, detail::heads::head const &k,
+                                                      detail::heads::head const &key) noexcept;
+
+    template <class T>
+    static detail::taken<T> read_scalar(detail::heads::head h, detail::cursor content) noexcept;
+
+    template <class T>
+    static detail::taken<T> read_value(lazy const &node, detail::budget &work);
 
     template <std::integral Index>
-    static std::expected<lazy, error> select_index(resolved const &found, Index i);
+    static detail::taken<lazy> select_index(resolved const &found, Index i, detail::budget &work);
 
-    std::expected<lazy, error> select_integer_key_or_index(detail::heads::head const &key, bool argument_fits) const;
+    static detail::taken<lazy> select_integer_key_or_index(lazy const &node, detail::heads::head const &key,
+                                                           bool argument_fits, detail::budget &work);
 
-    template <class Key, class Entries = lazy_entries>
-        requires std::same_as<Key, std::string_view> || std::same_as<Key, std::int64_t> ||
-                 std::same_as<Key, detail::heads::head>
-    static std::expected<typename Entries::iterator, error> find_key(resolved found, Key key);
+    template <class Key>
+        requires std::same_as<Key, std::string_view> || std::same_as<Key, detail::heads::head>
+    static detail::taken<lazy> find_key(resolved const &found, Key key, detail::budget &work);
 
-    template <class Iterator, class Last, class Key>
-        requires std::same_as<Key, std::string_view> || std::same_as<Key, std::int64_t> ||
-                 std::same_as<Key, detail::heads::head>
-    static std::expected<std::pair<Iterator, bool>, error> find_key(Iterator first, Last last, Key key);
+    struct children {
+        top_level_item source;
+        std::size_t offset;
+        std::uint64_t count;
+        std::uint64_t typed_array_tag;
+    };
 
-    static std::expected<bool, error> integer_key_equivalent(detail::heads::decoder<true> const &probe, detail::heads::head const &k,
-                                                             std::int64_t key);
+    static detail::taken<children> read_elements(lazy const &node, detail::budget &work);
 
-    static std::expected<bool, error> integer_key_equivalent(detail::heads::decoder<true> const &probe,
-                                                             detail::heads::head const &k,
-                                                             detail::heads::head const &key);
-
-    template <class Iterator>
-    static std::expected<lazy, error> value_of(std::expected<Iterator, error> found);
+    static detail::taken<children> read_entries(lazy const &node, detail::budget &work);
 
     friend struct lazy_elements;
 
@@ -718,6 +739,8 @@ private:
     friend class sequence_reader;
 
     friend class detail::canonical_ids;
+
+    friend class detail::validity;
 };
 
 
@@ -882,13 +905,9 @@ struct lazy_entries : std::ranges::view_interface<lazy_entries> {
         }
 
     private:
-        iterator(lazy::top_level_item t, detail::validity::offset const k, std::uint64_t const l)
-            : top_level(std::move(t)), key(k), value(k), left(l)
-        {
-            find_value();
-        }
+        iterator(lazy::top_level_item t, detail::validity::offset k, std::uint64_t l);
 
-        void find_value();
+        void find_value(detail::cursor at_key);
 
         lazy::top_level_item top_level;
         detail::validity::offset key{};
@@ -981,17 +1000,38 @@ public:
     struct node {
         kind of;
         std::uint64_t number;
-        std::string_view bytes;
+        detail::bytes bytes;
         std::size_t first;
         std::size_t count;
     };
 
     template <class Message>
-    std::expected<std::pair<std::uint64_t, validity::offset>, error> intern_key(Message const &message,
-                                                                               validity::offset at);
+    static std::string_view encoded_of(Message const &message)
+    {
+        if constexpr (std::same_as<Message, std::string_view>)
+            return message;
+        else
+            return message.encoded;
+    }
 
-    std::expected<std::pair<std::uint64_t, validity::offset>, error>
-    intern_value(lazy::top_level_item const &source, validity::offset at);
+    template <class Message>
+    static std::size_t item_at_of(Message const &message, std::size_t const at, budget &work)
+    {
+        if constexpr (std::same_as<Message, std::string_view>)
+            return at;
+        else
+            return lazy::pass_self_described_cbor_tags(message.encoded, at, work);
+    }
+
+    template <class Message>
+    taken<std::uint64_t> intern_key(Message const &message, std::size_t at, budget &work);
+
+    taken<std::pair<std::uint64_t, std::size_t>> intern_value(lazy::top_level_item const &source, std::size_t at,
+                                                              budget &work);
+
+    template <class First, class Second>
+    static taken<bool> keys_equivalent(First const &first, std::size_t first_at, Second const &second,
+                                       std::size_t second_at, budget &work);
 
     std::uint64_t id_of(node const &n)
     {
@@ -1058,306 +1098,608 @@ private:
 }
 
 template <class Message>
-std::expected<std::pair<std::uint64_t, detail::validity::offset>, error>
-detail::canonical_ids::intern_key(Message const &message, validity::offset const at)
+detail::taken<std::uint64_t> detail::canonical_ids::intern_key(Message const &message, std::size_t const at,
+                                                               budget &work)
 {
     if (auto const r = validity::check_recursion_limit(); !r) [[unlikely]]
-        return std::unexpected(r.error());
-    std::string_view encoded;
-    validity::offset item_at = at;
-    if constexpr (std::same_as<Message, std::string_view>) {
-        encoded = message;
-    } else {
-        encoded = message.encoded;
-        item_at = detail::heads::self_described_cbor_content_at(message.encoded, at);
-    }
-    auto const h = detail::heads::read_raw_head<true>(encoded, item_at);
-    if (!h) [[unlikely]]
-        return std::unexpected(h.error());
-    if (error const c = validity::check_definite_length(h->major, h->info).error_or(error{}); c != error{}) [[unlikely]]
-        return std::unexpected(c);
-    
-    auto const scalar = [this](kind const of, std::uint64_t const number, std::string_view const bytes,
-                               validity::offset const end) -> std::pair<std::uint64_t, validity::offset> {
-        return {id_of({of, number, bytes, children_end(), 0}), end};
+        return {cursor::fail(r.error()), 0};
+    std::string_view const encoded = encoded_of(message);
+    std::size_t const item_at = item_at_of(message, at, work);
+    auto [content, h] = lazy::read_head_within_limits(lazy::read_from(encoded, item_at, work));
+    if (!content) [[unlikely]]
+        return {std::move(content), 0};
+    std::size_t const content_at = encoded.size() - content.left();
+    auto const scalar = [this](kind const of, std::uint64_t const number, detail::bytes const bytes) {
+        return id_of({of, number, bytes, children_end(), 0});
     };
-    if (detail::heads::is_bignum(h->major, h->argument)) {
-        detail::heads::decoder<true> d{validity::subspan(encoded, h->at)};
-        auto const read = d.decode_bignum(h->argument);
-        if (!read) [[unlikely]]
-            return std::unexpected(read.error());
-        if (*read) {
-            detail::heads::head const r = **read;
-            return scalar(r.major == major_type::negative_integer ? kind::negative_integer : kind::positive_integer,
-                          r.argument, {}, validity::distance(encoded, d.encoded));
-        }
+    if (detail::heads::is_bignum(h.major, h.argument)) {
+        auto [rest, magnitude] = lazy::read_byte_string_of_tag(h.argument, lazy::read_from(encoded, content_at, work));
+        if (!rest) [[unlikely]]
+            return {std::move(rest), 0};
+        if (auto const n = lazy::convert_bignum_to_integer(h.argument, magnitude))
+            return {std::move(rest),
+                    scalar(n->major == major_type::negative_integer ? kind::negative_integer : kind::positive_integer,
+                           n->argument, {})};
     }
-    switch (h->major) {
+    switch (h.major) {
     case major_type::unsigned_integer:
-        return scalar(kind::positive_integer, h->argument, {}, h->at);
+        return {std::move(content), scalar(kind::positive_integer, h.argument, {})};
     case major_type::negative_integer:
-        return scalar(kind::negative_integer, h->argument, {}, h->at);
+        return {std::move(content), scalar(kind::negative_integer, h.argument, {})};
     case major_type::byte_string:
     case major_type::text_string: {
-        detail::heads::decoder<true> d{validity::subspan(encoded, h->at)};
-        auto const s = d.decode_string(h->argument);
-        if (!s) [[unlikely]]
-            return std::unexpected(s.error());
-        return scalar(h->major == major_type::byte_string ? kind::byte_string : kind::text_string, 0, *s,
-                      validity::distance(encoded, d.encoded));
+        auto [rest, s] = std::move(content).take(h.argument);
+        if (!rest) [[unlikely]]
+            return {std::move(rest), 0};
+        return {std::move(rest),
+                scalar(h.major == major_type::byte_string ? kind::byte_string : kind::text_string, 0, s)};
     }
     case major_type::array:
     case major_type::map: {
-        bool const map = h->major == major_type::map;
-        if (auto const r = validity::check_pending_items(h->major, h->info, h->argument, validity::subspan(encoded, h->at).size());
-            !r) [[unlikely]]
-            return std::unexpected(r.error());
+        bool const map = h.major == major_type::map;
+        if (auto const r = validity::check_pending_items(h.major, h.info, h.argument, content.left()); !r)
+            [[unlikely]]
+            return {cursor::fail(r.error()), 0};
         std::vector<std::uint64_t> items;
         std::vector<std::pair<std::uint64_t, std::uint64_t>> key_value_pairs;
-        validity::offset next = h->at;
-        for (std::uint64_t i = 0; i < h->argument; ++i) {
-            auto const key = intern_key(message, next);
-            if (!key) [[unlikely]]
-                return std::unexpected(key.error());
-            next = key->second;
+        for (std::uint64_t i = 0; i < h.argument; ++i) {
+            auto [after_key, key] = intern_key(message, encoded.size() - content.left(), work);
+            if (!after_key) [[unlikely]]
+                return {std::move(after_key), 0};
+            content = std::move(after_key);
             if (!map) {
-                items.push_back(key->first);
+                items.push_back(key);
                 continue;
             }
-            auto const value = intern_key(message, next);
-            if (!value) [[unlikely]]
-                return std::unexpected(value.error());
-            next = value->second;
-            key_value_pairs.emplace_back(key->first, value->first);
+            auto [after_value, value] = intern_key(message, encoded.size() - content.left(), work);
+            if (!after_value) [[unlikely]]
+                return {std::move(after_value), 0};
+            content = std::move(after_value);
+            key_value_pairs.emplace_back(key, value);
         }
         if (map)
-            return std::pair{id_of(std::move(key_value_pairs)), next};
-        return std::pair{id_of(kind::array, 0, items), next};
+            return {std::move(content), id_of(std::move(key_value_pairs))};
+        return {std::move(content), id_of(kind::array, 0, items)};
     }
     case major_type::tag: {
-        auto const content = intern_key(message, h->at);
-        if (!content) [[unlikely]]
-            return std::unexpected(content.error());
-        std::array<std::uint64_t, 1> const item{content->first};
-        return std::pair{id_of(kind::tag, h->argument, item), content->second};
+        auto [rest, inner] = intern_key(message, content_at, work);
+        if (!rest) [[unlikely]]
+            return {std::move(rest), 0};
+        std::array<std::uint64_t, 1> const item{inner};
+        return {std::move(rest), id_of(kind::tag, h.argument, item)};
     }
     case major_type::simple:
         break;
     }
-    if (!detail::heads::is_floating_point(h->major, h->info)) {
-        if (error const c = validity::check_simple_value(h->info, h->argument).error_or(error{}); c != error{}) [[unlikely]]
-            return std::unexpected(c);
-        return scalar(kind::simple, h->argument, {}, h->at);
-    }
-    detail::ieee754::float_key const p = detail::ieee754::float_key_of(h->info, h->argument);
+    if (!detail::heads::is_floating_point(h.major, h.info))
+        return {std::move(content), scalar(kind::simple, h.argument, {})};
+    detail::ieee754::float_key const p = detail::ieee754::float_key_of(h.info, h.argument);
     if (p.nan) {
         constexpr std::uint64_t significand = (std::uint64_t{1} << detail::ieee754::double_precision.significand_bits) - 1u;
-        return scalar(kind::nan, p.widened & significand, {}, h->at);
+        return {std::move(content), scalar(kind::nan, p.widened & significand, {})};
     }
-    return scalar(kind::floating, std::bit_cast<std::uint64_t>(p.value == 0.0 ? 0.0 : p.value), {}, h->at);
+    return {std::move(content), scalar(kind::floating, std::bit_cast<std::uint64_t>(p.value == 0.0 ? 0.0 : p.value), {})};
 }
 
 template <class First, class Second>
-std::expected<bool, error> detail::validity::keys_equivalent(First const &first, offset const first_at,
-                                                             Second const &second, offset const second_at)
+detail::taken<bool> detail::canonical_ids::keys_equivalent(First const &first, std::size_t const first_at,
+                                                           Second const &second, std::size_t const second_at,
+                                                           budget &work)
 {
-    if (auto const r = check_recursion_limit(); !r) [[unlikely]]
-        return std::unexpected(r.error());
-    auto const encoded_of = []<class Message>(Message const &message) -> std::string_view {
-        if constexpr (std::same_as<Message, std::string_view>)
-            return message;
-        else
-            return message.encoded;
-    };
-    auto const skip = [](detail::heads::decoder<true> &d) { return detail::heads::skip_item(d); };
-    auto const resolve = [&encoded_of]<class Message>(Message const &message, offset const at) -> offset {
-        return detail::heads::self_described_cbor_content_at(encoded_of(message), at);
-    };
+    if (auto const r = validity::check_recursion_limit(); !r) [[unlikely]]
+        return {cursor::fail(r.error()), false};
     std::string_view const a = encoded_of(first);
     std::string_view const b = encoded_of(second);
-    auto const h = detail::heads::read_raw_head<true>(a, resolve(first, first_at));
-    if (!h) [[unlikely]]
-        return std::unexpected(h.error());
-    auto const k = detail::heads::read_raw_head<true>(b, resolve(second, second_at));
-    if (!k) [[unlikely]]
-        return std::unexpected(k.error());
-    if (error const c = check_definite_length(h->major, h->info).error_or(error{}); c != error{}) [[unlikely]]
-        return std::unexpected(c);
-    if (error const c = check_definite_length(k->major, k->info).error_or(error{}); c != error{}) [[unlikely]]
-        return std::unexpected(c);
-    if (h->major != k->major || detail::heads::is_bignum(h->major, h->argument)) [[unlikely]] {
-        auto const integer_of = [](std::string_view const encoded, detail::heads::raw_head const n)
-            -> std::expected<std::optional<detail::heads::head>, error> {
+    auto [x, h] = lazy::read_head_within_limits(lazy::read_from(a, lazy::pass_self_described_cbor_tags(a, first_at, work), work));
+    if (!x) [[unlikely]]
+        return {std::move(x), false};
+    auto [y, k] = lazy::read_head_within_limits(lazy::read_from(b, lazy::pass_self_described_cbor_tags(b, second_at, work), work));
+    if (!y) [[unlikely]]
+        return {std::move(y), false};
+    std::size_t const x_at = a.size() - x.left();
+    std::size_t const y_at = b.size() - y.left();
+    if (h.major != k.major || detail::heads::is_bignum(h.major, h.argument)) [[unlikely]] {
+        auto const integer_of = [&work](std::string_view const encoded, detail::heads::head const n,
+                                        std::size_t const content_at) -> taken<std::optional<detail::heads::head>> {
+            cursor content = lazy::read_from(encoded, content_at, work);
             if (n.major == major_type::unsigned_integer || n.major == major_type::negative_integer)
-                return detail::heads::head{n.major, n.info, n.argument};
+                return {std::move(content), n};
             if (!detail::heads::is_bignum(n.major, n.argument))
-                return std::nullopt;
-            detail::heads::decoder<true> d{subspan(encoded, n.at)};
-            auto const read = d.decode_bignum(n.argument);
-            if (!read) [[unlikely]]
-                return std::unexpected(read.error());
-            return *read;
+                return {std::move(content), std::nullopt};
+            auto [rest, magnitude] = lazy::read_byte_string_of_tag(n.argument, std::move(content));
+            if (!rest) [[unlikely]]
+                return {std::move(rest), std::nullopt};
+            return {std::move(rest), lazy::convert_bignum_to_integer(n.argument, magnitude)};
         };
-        auto const x_value = integer_of(a, *h);
-        if (!x_value) [[unlikely]]
-            return std::unexpected(x_value.error());
-        auto const y_value = integer_of(b, *k);
-        if (!y_value) [[unlikely]]
-            return std::unexpected(y_value.error());
-        if (*x_value && *y_value)
-            return (*x_value)->major == (*y_value)->major && (*x_value)->argument == (*y_value)->argument;
-        if (h->major != k->major)
-            return false;
+        auto const [x_rest, x_value] = integer_of(a, h, x_at);
+        if (!x_rest) [[unlikely]]
+            return {cursor::fail(x_rest.kind()), false};
+        auto const [y_rest, y_value] = integer_of(b, k, y_at);
+        if (!y_rest) [[unlikely]]
+            return {cursor::fail(y_rest.kind()), false};
+        if (x_value && y_value)
+            return {std::move(x), x_value->major == y_value->major && x_value->argument == y_value->argument};
+        if (h.major != k.major)
+            return {std::move(x), false};
     }
-    switch (h->major) {
+    switch (h.major) {
     case major_type::unsigned_integer:
     case major_type::negative_integer:
-        return h->argument == k->argument;
+        return {std::move(x), h.argument == k.argument};
     case major_type::byte_string:
     case major_type::text_string: {
-        detail::heads::decoder<true> d{subspan(a, h->at)};
-        auto const s = d.decode_string(h->argument);
-        if (!s) [[unlikely]]
-            return std::unexpected(s.error());
-        detail::heads::decoder<true> e{subspan(b, k->at)};
-        auto const t = e.decode_string(k->argument);
-        if (!t) [[unlikely]]
-            return std::unexpected(t.error());
-        return *s == *t;
+        auto [x_rest, s] = std::move(x).take(h.argument);
+        if (!x_rest) [[unlikely]]
+            return {std::move(x_rest), false};
+        auto [y_rest, t] = std::move(y).take(k.argument);
+        if (!y_rest) [[unlikely]]
+            return {std::move(y_rest), false};
+        return {std::move(x_rest), s == t};
     }
     case major_type::array: {
-        if (h->argument != k->argument)
-            return false;
-        detail::heads::decoder<true> d{subspan(a, h->at)};
-        detail::heads::decoder<true> e{subspan(b, k->at)};
-        if (auto const r =
-                detail::validity::check_pending_items(h->major, h->info, h->argument, d.encoded.size());
-            !r) [[unlikely]]
-            return std::unexpected(r.error());
-        if (auto const r =
-                detail::validity::check_pending_items(k->major, k->info, k->argument, e.encoded.size());
-            !r) [[unlikely]]
-            return std::unexpected(r.error());
-        for (std::uint64_t i = 0; i < h->argument; ++i) {
-            auto const equal = keys_equivalent(first, distance(a, d.encoded), second, distance(b, e.encoded));
-            if (!equal || !*equal)
+        if (h.argument != k.argument)
+            return {std::move(x), false};
+        if (auto const r = validity::check_pending_items(h.major, h.info, h.argument, x.left()); !r) [[unlikely]]
+            return {cursor::fail(r.error()), false};
+        if (auto const r = validity::check_pending_items(k.major, k.info, k.argument, y.left()); !r) [[unlikely]]
+            return {cursor::fail(r.error()), false};
+        for (std::uint64_t i = 0; i < h.argument; ++i) {
+            auto equal = keys_equivalent(first, a.size() - x.left(), second, b.size() - y.left(), work);
+            if (!equal.rest || !equal.value)
                 return equal;
-            if (auto const r = skip(d); !r) [[unlikely]]
-                return std::unexpected(r.error());
-            if (auto const r = skip(e); !r) [[unlikely]]
-                return std::unexpected(r.error());
+            x = well_formedness::skip_item<true>(std::move(x));
+            if (!x) [[unlikely]]
+                return {std::move(x), false};
+            y = well_formedness::skip_item<true>(std::move(y));
+            if (!y) [[unlikely]]
+                return {std::move(y), false};
         }
-        return true;
+        return {std::move(x), true};
     }
     case major_type::map: {
-        if (h->argument != k->argument)
-            return false;
+        if (h.argument != k.argument)
+            return {std::move(x), false};
         canonical_ids ids;
-        auto const x = ids.intern_key(first, first_at);
-        if (!x) [[unlikely]]
-            return std::unexpected(x.error());
-        auto const y = ids.intern_key(second, second_at);
-        if (!y) [[unlikely]]
-            return std::unexpected(y.error());
-        return x->first == y->first;
+        auto [x_rest, x_id] = ids.intern_key(first, first_at, work);
+        if (!x_rest) [[unlikely]]
+            return {std::move(x_rest), false};
+        auto [y_rest, y_id] = ids.intern_key(second, second_at, work);
+        if (!y_rest) [[unlikely]]
+            return {std::move(y_rest), false};
+        return {std::move(x_rest), x_id == y_id};
     }
     case major_type::tag:
-        if (h->argument != k->argument)
-            return false;
-        return keys_equivalent(first, h->at, second, k->at);
+        if (h.argument != k.argument)
+            return {std::move(x), false};
+        return keys_equivalent(first, x_at, second, y_at, work);
     case major_type::simple:
         break;
     }
-    bool const h_float = detail::heads::is_floating_point(h->major, h->info);
-    bool const k_float = detail::heads::is_floating_point(k->major, k->info);
+    bool const h_float = detail::heads::is_floating_point(h.major, h.info);
+    bool const k_float = detail::heads::is_floating_point(k.major, k.info);
     if (h_float != k_float)
-        return false;
+        return {std::move(x), false};
     if (!h_float)
-        return h->argument == k->argument;
-    detail::ieee754::float_key const p = detail::ieee754::float_key_of(h->info, h->argument);
-    detail::ieee754::float_key const q = detail::ieee754::float_key_of(k->info, k->argument);
+        return {std::move(x), h.argument == k.argument};
+    detail::ieee754::float_key const p = detail::ieee754::float_key_of(h.info, h.argument);
+    detail::ieee754::float_key const q = detail::ieee754::float_key_of(k.info, k.argument);
     if (p.nan || q.nan) {
         constexpr std::uint64_t significand =
             (std::uint64_t{1} << detail::ieee754::double_precision.significand_bits) - 1u;
-        return p.nan && q.nan && (p.widened & significand) == (q.widened & significand);
+        return {std::move(x), p.nan && q.nan && (p.widened & significand) == (q.widened & significand)};
     }
-    return p.value == q.value;
+    return {std::move(x), p.value == q.value};
 }
 
-struct lazy::resolved {
-    lazy::top_level_item source;
-    detail::heads::head h;
-    detail::heads::decoder<true> d;
-    detail::validity::offset item_at;
-};
-
-inline std::expected<lazy::resolved, error> lazy::resolve_container(lazy::top_level_item source,
-                                                                    detail::validity::offset offset)
+template <class T>
+std::expected<T, error> lazy::finish(detail::taken<T> read)
 {
-    detail::validity::throw_logic_error_if(source.encoded.data() == nullptr,
-                                           "cbor::lazy: the lazy holds no top-level item");
+    if (!read.rest) [[unlikely]]
+        return std::unexpected(read.rest.kind());
+    return std::move(read.value);
+}
+
+inline detail::cursor lazy::read_from(std::string_view const encoded, std::size_t const offset,
+                                      detail::budget &work) noexcept
+{
+    return detail::cursor::over(encoded, work).skip(offset);
+}
+
+inline std::string_view lazy::substr(std::string_view const bytes, std::size_t const at,
+                                     std::size_t const size) noexcept
+{
+    return detail::read_with_new_budget(bytes, [at, size](detail::cursor whole, detail::budget &) noexcept {
+        return std::move(whole).skip(at).take(size).value.text();
+    });
+}
+
+inline detail::taken<detail::heads::head> lazy::read_head_within_limits(detail::cursor c) noexcept
+{
+    auto [rest, h] = detail::read_head(std::move(c));
+    if (!rest) [[unlikely]]
+        return {std::move(rest), detail::heads::head{}};
+    auto const major = static_cast<major_type>(h.major());
+    if (error const exceeded = detail::validity::check_argument<true>(major, h.argument).error_or(error{});
+        exceeded != error{}) [[unlikely]]
+        return {detail::cursor::fail(exceeded), detail::heads::head{}};
+    return {std::move(rest), detail::heads::head{major, static_cast<std::uint8_t>(h.info()), h.argument}};
+}
+
+inline std::size_t lazy::pass_self_described_cbor_tags(std::string_view const encoded, std::size_t at,
+                                                       detail::budget &work) noexcept
+{
     for (;;) {
-        detail::validity::offset const at = detail::heads::self_described_cbor_content_at(source.encoded, offset);
-        detail::heads::decoder<true> d{detail::validity::subspan(source.encoded, at)};
-        auto const h = d.decode_head();
-        if (!h) [[unlikely]]
-            return std::unexpected(h.error());
-        if (h->major != major_type::tag ||
-            h->argument != std::to_underlying(rfc8949::tag_number::encoded_cbor_data_item))
-            return resolved{std::move(source), *h, d, at};
-        auto const r = d.decode_head();
-        if (!r) [[unlikely]]
-            return std::unexpected(r.error());
-        if (error const c = detail::validity::check_tag_content(h->argument, r->major).error_or(error{});
-            c != error{}) [[unlikely]]
-            return std::unexpected(c);
-        auto const embedded = d.decode_string(r->argument);
-        if (!embedded) [[unlikely]]
-            return std::unexpected(embedded.error());
-        source = lazy::top_level_item{source.owner, *embedded};
-        offset = detail::validity::offset{};
+        auto const [rest, h] = detail::read_head(read_from(encoded, at, work));
+        if (!rest || static_cast<major_type>(h.major()) != major_type::tag ||
+            !detail::validity::is_self_described_cbor_tag(h.argument))
+            return at;
+        at = encoded.size() - rest.left();
     }
 }
 
-inline std::expected<lazy::resolved, error> lazy::resolve_tag_content(lazy::top_level_item source,
-                                                                      detail::validity::offset offset)
+inline detail::taken<lazy::resolved> lazy::resolve_container(top_level_item source, std::size_t offset,
+                                                             detail::budget &work)
 {
     for (;;) {
-        auto found = resolve_container(std::move(source), offset);
-        if (!found) [[unlikely]]
-            return found;
-        if (found->h.major != major_type::tag || !detail::heads::is_tag_passed(found->h.argument)) [[likely]] {
-            if (auto const r = detail::validity::check_pending_items(
-                    found->h.major, found->h.info, found->h.argument, found->d.encoded.size());
-                !r) [[unlikely]]
-                return std::unexpected(r.error());
-            return found;
+        std::size_t const at = pass_self_described_cbor_tags(source.encoded, offset, work);
+        auto [rest, h] = read_head_within_limits(read_from(source.encoded, at, work));
+        if (!rest) [[unlikely]]
+            return {std::move(rest), resolved{}};
+        if (h.major != major_type::tag ||
+            h.argument != std::to_underlying(rfc8949::tag_number::encoded_cbor_data_item)) {
+            std::size_t const content_at = source.encoded.size() - rest.left();
+            return {std::move(rest), resolved{std::move(source), h, content_at, detail::validity::offset{at}}};
         }
-        source = std::move(found->source);
-        offset = detail::validity::distance(source.encoded, found->d.encoded);
+        auto [after, embedded] = read_byte_string_of_tag(h.argument, std::move(rest));
+        if (!after) [[unlikely]]
+            return {std::move(after), resolved{}};
+        source.encoded = embedded.text();
+        offset = 0;
     }
 }
 
-inline std::expected<lazy::tag_content, error> lazy::read_typed_array_bytes(resolved const &found)
+inline detail::taken<lazy::resolved> lazy::resolve_tag_content(top_level_item source, std::size_t offset,
+                                                               detail::budget &work)
+{
+    for (;;) {
+        auto [rest, found] = resolve_container(std::move(source), offset, work);
+        if (!rest) [[unlikely]]
+            return {std::move(rest), resolved{}};
+        if (found.h.major != major_type::tag || !detail::heads::is_tag_passed(found.h.argument)) [[likely]] {
+            if (error const c = detail::validity::check_pending_items(found.h.major, found.h.info,
+                                                                      found.h.argument, rest.left())
+                                    .error_or(error{});
+                c != error{}) [[unlikely]]
+                return {detail::cursor::fail(c), resolved{}};
+            return {std::move(rest), std::move(found)};
+        }
+        offset = found.content_at;
+        source = std::move(found.source);
+    }
+}
+
+inline detail::heads::head lazy::head_of_typed_array_element(std::uint64_t const tag,
+                                                             detail::bytes const element) noexcept
+{
+    std::size_t const size = element.size();
+    bool const floating = (tag >> std::to_underlying(rfc8746::bit_field::f) & 1) != 0;
+    bool const signed_integer = (tag >> std::to_underlying(rfc8746::bit_field::s) & 1) != 0;
+    bool const little_endian = (tag >> std::to_underlying(rfc8746::bit_field::e) & 1) != 0;
+    std::uint64_t wire = 0;
+    if (!element.big_endian(wire)) [[unlikely]]
+        wire = 0;
+    std::uint64_t const bits =
+        little_endian ? std::byteswap(wire) >> (detail::bits_per_byte * (sizeof(std::uint64_t) - size)) : wire;
+    if (floating) {
+        auto const info = size == sizeof(std::uint16_t)   ? rfc8949::simple_information::half_precision_float
+                          : size == sizeof(std::uint32_t) ? rfc8949::simple_information::single_precision_float
+                                                          : rfc8949::simple_information::double_precision_float;
+        return {major_type::simple, std::to_underlying(info), bits};
+    }
+    std::uint64_t const sign = std::uint64_t{1} << (size * detail::bits_per_byte - 1);
+    if (signed_integer && (bits & sign) != 0) {
+        std::uint64_t const argument = ~(bits | ~(sign - 1));
+        return {major_type::negative_integer, detail::heads::preferred_argument_info(argument), argument};
+    }
+    return {major_type::unsigned_integer, detail::heads::preferred_argument_info(bits), bits};
+}
+
+inline detail::taken<lazy::resolved> lazy::resolve(lazy const &node, detail::budget &work)
+{
+    if (node.typed_array_tag == 0) [[likely]]
+        return resolve_tag_content(node.top_level, node.offset, work);
+    std::size_t const size = detail::validity::typed_array_element_size(node.typed_array_tag);
+    auto [rest, element] = read_from(node.top_level.encoded, node.offset, work).take(size);
+    if (!rest) [[unlikely]]
+        return {std::move(rest), resolved{}};
+    if (size > sizeof(std::uint64_t)) [[unlikely]]
+        return {detail::cursor::fail(error::incorrect_type), resolved{}};
+    return {std::move(rest), resolved{node.top_level, head_of_typed_array_element(node.typed_array_tag, element),
+                                      node.top_level.encoded.size(), detail::validity::offset{node.offset}}};
+}
+
+inline detail::taken<lazy::typed_array_bytes> lazy::read_typed_array_bytes(resolved const &found,
+                                                                           detail::budget &work)
 {
     if (found.h.major != major_type::tag) [[unlikely]]
-        return std::unexpected(error::incorrect_type);
-    if (error const r = detail::validity::check_typed_array(found.h.argument, 0).error_or(error{});
-        r != error{}) [[unlikely]]
-        return std::unexpected(r);
-    detail::heads::decoder<true> d = found.d;
-    auto const r = d.decode_head();
-    if (!r) [[unlikely]]
-        return std::unexpected(r.error());
-    if (error const c = detail::validity::check_typed_array_content(found.h.argument, r->major, r->argument)
-                            .error_or(error{});
+        return {detail::cursor::fail(error::incorrect_type), typed_array_bytes{}};
+    if (error const r = detail::validity::check_typed_array(found.h.argument, 0).error_or(error{}); r != error{})
+        [[unlikely]]
+        return {detail::cursor::fail(r), typed_array_bytes{}};
+    auto [rest, r] = read_head_within_limits(read_from(found.source.encoded, found.content_at, work));
+    if (!rest) [[unlikely]]
+        return {std::move(rest), typed_array_bytes{}};
+    if (error const c =
+            detail::validity::check_typed_array_content(found.h.argument, r.major, r.argument).error_or(error{});
         c != error{}) [[unlikely]]
-        return std::unexpected(c);
-    auto const offset = detail::validity::offset{detail::validity::distance(found.source.encoded, d.encoded)};
-    auto const bytes = d.decode_string(r->argument);
-    if (!bytes) [[unlikely]]
-        return std::unexpected(bytes.error());
-    return tag_content{offset, *bytes};
+        return {detail::cursor::fail(c), typed_array_bytes{}};
+    std::size_t const offset = found.source.encoded.size() - rest.left();
+    auto [after, bytes] = std::move(rest).take(r.argument);
+    return {std::move(after), typed_array_bytes{offset, bytes}};
+}
+
+inline detail::taken<detail::bytes> lazy::read_byte_string_of_tag(std::uint64_t const tag,
+                                                              detail::cursor content) noexcept
+{
+    auto [rest, r] = read_head_within_limits(std::move(content));
+    if (!rest) [[unlikely]]
+        return {std::move(rest), detail::bytes{}};
+    if (error const c = detail::validity::check_tag_content(tag, r.major).error_or(error{}); c != error{})
+        [[unlikely]]
+        return {detail::cursor::fail(c), detail::bytes{}};
+    return std::move(rest).take(r.argument);
+}
+
+inline std::optional<detail::heads::head> lazy::convert_bignum_to_integer(std::uint64_t const tag,
+                                                                          detail::bytes const magnitude) noexcept
+{
+    std::uint64_t n = 0;
+    if (!magnitude.big_endian(n))
+        return std::nullopt;
+    return detail::heads::head{tag == std::to_underlying(rfc8949::tag_number::negative_bignum)
+                                   ? major_type::negative_integer
+                                   : major_type::unsigned_integer,
+                               detail::heads::preferred_argument_info(n), n};
+}
+
+inline detail::taken<bool> lazy::integer_key_equivalent(detail::cursor content, detail::heads::head const &k,
+                                                        detail::heads::head const &key) noexcept
+{
+    if (!detail::heads::is_bignum(k.major, k.argument)) [[likely]]
+        return {std::move(content), k.argument == key.argument && k.major == key.major};
+    auto [rest, magnitude] = read_byte_string_of_tag(k.argument, std::move(content));
+    if (!rest) [[unlikely]]
+        return {std::move(rest), false};
+    auto const n = convert_bignum_to_integer(k.argument, magnitude);
+    return {std::move(rest), n && n->argument == key.argument && n->major == key.major};
+}
+
+template <class T>
+detail::taken<T> lazy::read_scalar(detail::heads::head h, detail::cursor content) noexcept
+{
+    if constexpr (detail::integer<T> || std::floating_point<T>) {
+        if (detail::heads::is_bignum(h.major, h.argument)) [[unlikely]] {
+            auto [rest, magnitude] = read_byte_string_of_tag(h.argument, std::move(content));
+            if (!rest) [[unlikely]]
+                return {std::move(rest), T{}};
+            auto const n = convert_bignum_to_integer(h.argument, magnitude);
+            if (!n) [[unlikely]]
+                return {detail::cursor::fail(error::number_out_of_range), T{}};
+            h = *n;
+            content = std::move(rest);
+        }
+        bool const negative = h.major == major_type::negative_integer;
+        if (h.major == major_type::unsigned_integer || negative) {
+            if (error const c = detail::validity::check_number_range<T>(negative, h.argument).error_or(error{});
+                c != error{}) [[unlikely]]
+                return {detail::cursor::fail(c), T{}};
+            return {std::move(content), negative ? detail::heads::subtract_argument_from_minus_one<T>(h.argument)
+                                                 : static_cast<T>(h.argument)};
+        }
+        if constexpr (std::floating_point<T>) {
+            if (!detail::heads::is_floating_point(h.major, h.info)) [[unlikely]]
+                return {detail::cursor::fail(error::incorrect_type), T{}};
+            if constexpr (std::same_as<T, float>)
+                if (!detail::ieee754::float_holds(h.info, h.argument)) [[unlikely]]
+                    return {detail::cursor::fail(error::number_out_of_range), T{}};
+            return {std::move(content), detail::ieee754::decode_float<T>(h.info, h.argument)};
+        } else {
+            return {detail::cursor::fail(error::incorrect_type), T{}};
+        }
+    } else if constexpr (std::same_as<T, bool>) {
+        if (!detail::heads::is_boolean(h)) [[unlikely]]
+            return {detail::cursor::fail(error::incorrect_type), T{}};
+        return {std::move(content), h.info == std::to_underlying(simple_value::true_value)};
+    } else if constexpr (std::same_as<T, simple_value>) {
+        if (!detail::heads::is_simple_value(h)) [[unlikely]]
+            return {detail::cursor::fail(error::incorrect_type), T{}};
+        if (error const c = detail::validity::check_simple_value(h.info, h.argument).error_or(error{}); c != error{})
+            [[unlikely]]
+            return {detail::cursor::fail(c), T{}};
+        return {std::move(content), static_cast<simple_value>(h.argument)};
+    } else if constexpr (std::same_as<T, std::nullptr_t>) {
+        if (!detail::heads::is_null(h)) [[unlikely]]
+            return {detail::cursor::fail(error::incorrect_type), T{}};
+        return {std::move(content), nullptr};
+    } else {
+        bool const text = std::same_as<T, std::string_view>;
+        if (h.major != (text ? major_type::text_string : major_type::byte_string)) [[unlikely]]
+            return {detail::cursor::fail(error::incorrect_type), T{}};
+        auto [rest, run] = std::move(content).take(h.argument);
+        if constexpr (std::same_as<T, std::string_view>)
+            return {std::move(rest), run.text()};
+        else
+            return {std::move(rest), run.span()};
+    }
+}
+
+template <class T>
+detail::taken<T> lazy::read_value(lazy const &node, detail::budget &work)
+{
+    if constexpr (std::is_same_v<T, std::span<std::byte const>>) {
+        if (node.typed_array_tag != 0) {
+            auto [rest, element] = read_from(node.top_level.encoded, node.offset, work)
+                                       .take(detail::validity::typed_array_element_size(node.typed_array_tag));
+            return {std::move(rest), element.span()};
+        }
+    }
+#ifdef __STDCPP_FLOAT128_T__
+    if constexpr (std::is_same_v<T, std::float128_t>) {
+        if (node.typed_array_tag != std::to_underlying(rfc8746::tag_number::float128_big_endian) &&
+            node.typed_array_tag != std::to_underlying(rfc8746::tag_number::float128_little_endian)) [[unlikely]]
+            return {detail::cursor::fail(error::incorrect_type), T{}};
+        auto [rest, element] = read_from(node.top_level.encoded, node.offset, work).take<sizeof(std::float128_t)>();
+        if (!rest) [[unlikely]]
+            return {std::move(rest), T{}};
+        auto const first = element.template part<0, sizeof(std::uint64_t)>().template big_endian<std::uint64_t>();
+        auto const second = element.template part<sizeof(std::uint64_t), sizeof(std::uint64_t)>()
+                                .template big_endian<std::uint64_t>();
+        bool const little_endian =
+            node.typed_array_tag == std::to_underlying(rfc8746::tag_number::float128_little_endian);
+        uint128 const high = little_endian ? std::byteswap(second) : first;
+        uint128 const low = little_endian ? std::byteswap(first) : second;
+        return {std::move(rest),
+                std::bit_cast<std::float128_t>(high << std::numeric_limits<std::uint64_t>::digits | low)};
+    } else {
+#endif
+        auto [rest, found] = resolve(node, work);
+        if (!rest) [[unlikely]]
+            return {std::move(rest), T{}};
+        if constexpr (std::is_same_v<T, typed_array>) {
+            auto [after, bytes] = read_typed_array_bytes(found, work);
+            return {std::move(after), typed_array{found.h.argument, bytes.bytes.span()}};
+        } else {
+            return read_scalar<T>(found.h, read_from(found.source.encoded, found.content_at, work));
+        }
+#ifdef __STDCPP_FLOAT128_T__
+    }
+#endif
+}
+
+template <std::integral Index>
+detail::taken<lazy> lazy::select_index(resolved const &found, Index const i, detail::budget &work)
+{
+    if (detail::heads::is_typed_array(found.h)) {
+        auto [rest, bytes] = read_typed_array_bytes(found, work);
+        if (!rest) [[unlikely]]
+            return {std::move(rest), lazy{}};
+        std::size_t const size = detail::validity::typed_array_element_size(found.h.argument);
+        auto const position = detail::validity::check_index(i, bytes.bytes.size() / size);
+        if (!position) [[unlikely]]
+            return {detail::cursor::fail(position.error()), lazy{}};
+        return {std::move(rest),
+                lazy{found.source, bytes.offset + static_cast<std::size_t>(std::to_underlying(*position)) * size,
+                     found.h.argument}};
+    }
+    if (found.h.major != major_type::array) [[unlikely]]
+        return {detail::cursor::fail(error::not_indexable), lazy{}};
+    auto const position = detail::validity::check_index(i, found.h.argument);
+    if (!position) [[unlikely]]
+        return {detail::cursor::fail(position.error()), lazy{}};
+    detail::cursor c = read_from(found.source.encoded, found.content_at, work);
+    for (std::uint64_t skipped = 0; skipped < std::to_underlying(*position); ++skipped) {
+        c = detail::well_formedness::skip_item<false>(std::move(c));
+        if (!c) [[unlikely]]
+            return {std::move(c), lazy{}};
+    }
+    std::size_t const element = found.source.encoded.size() - c.left();
+    auto [rest, target] = read_head_within_limits(std::move(c));
+    return {std::move(rest), lazy{found.source, element, {}}};
+}
+
+template <class Key>
+    requires std::same_as<Key, std::string_view> || std::same_as<Key, detail::heads::head>
+detail::taken<lazy> lazy::find_key(resolved const &found, Key const key, detail::budget &work)
+{
+    if (detail::heads::is_typed_array(found.h)) [[unlikely]]
+        if (auto bytes = read_typed_array_bytes(found, work); !bytes.rest) [[unlikely]]
+            return {std::move(bytes.rest), lazy{}};
+    if (found.h.major != major_type::map) [[unlikely]]
+        return {detail::cursor::fail(error::not_indexable), lazy{}};
+    std::size_t const size = found.source.encoded.size();
+    std::size_t key_at = found.content_at;
+    [[maybe_unused]] detail::bytes wanted;
+    if constexpr (std::same_as<Key, std::string_view>)
+        wanted = detail::cursor::over(key, work).take(key.size()).value;
+    for (std::uint64_t left = found.h.argument; left != 0; --left) {
+        detail::cursor after_key = detail::well_formedness::skip_item<false>(read_from(found.source.encoded, key_at, work));
+        if (!after_key) [[unlikely]]
+            return {std::move(after_key), lazy{}};
+        if (after_key.left() < detail::head::initial_byte_size) [[unlikely]]
+            return {detail::cursor::fail(error::too_little_data), lazy{}};
+        std::size_t const value_at = size - after_key.left();
+        auto [content, k] = read_head_within_limits(
+            read_from(found.source.encoded, pass_self_described_cbor_tags(found.source.encoded, key_at, work), work));
+        if (!content) [[unlikely]]
+            return {std::move(content), lazy{}};
+        bool equal = false;
+        if constexpr (std::same_as<Key, std::string_view>) {
+            if (k.major == major_type::text_string) {
+                auto [rest, text] = std::move(content).take(k.argument);
+                if (!rest) [[unlikely]]
+                    return {std::move(rest), lazy{}};
+                equal = text == wanted;
+            }
+        } else {
+            auto [rest, same] = integer_key_equivalent(std::move(content), k, key);
+            if (!rest) [[unlikely]]
+                return {std::move(rest), lazy{}};
+            equal = same;
+        }
+        if (equal)
+            return {std::move(after_key), lazy{found.source, value_at, {}}};
+        detail::cursor after_value = detail::well_formedness::skip_item<false>(std::move(after_key));
+        if (!after_value) [[unlikely]]
+            return {std::move(after_value), lazy{}};
+        key_at = size - after_value.left();
+    }
+    return {detail::cursor::fail(error::key_not_found), lazy{}};
+}
+
+inline detail::taken<lazy> lazy::select_integer_key_or_index(lazy const &node, detail::heads::head const &key,
+                                                             bool const argument_fits, detail::budget &work)
+{
+    auto [rest, found] = resolve(node, work);
+    if (!rest) [[unlikely]]
+        return {std::move(rest), lazy{}};
+    if (found.h.major == major_type::map) {
+        if (!argument_fits) [[unlikely]]
+            return {detail::cursor::fail(error::key_not_found), lazy{}};
+        return find_key(found, key, work);
+    }
+    if (!argument_fits || key.major == major_type::negative_integer) [[unlikely]] {
+        if (found.h.major == major_type::array || detail::heads::is_typed_array(found.h))
+            return {detail::cursor::fail(error::index_out_of_bounds), lazy{}};
+        return {detail::cursor::fail(error::not_indexable), lazy{}};
+    }
+    return select_index(found, key.argument, work);
+}
+
+inline detail::taken<lazy::children> lazy::read_elements(lazy const &node, detail::budget &work)
+{
+    auto [rest, found] = resolve(node, work);
+    if (!rest) [[unlikely]]
+        return {std::move(rest), children{}};
+    if (detail::heads::is_typed_array(found.h)) {
+        auto [after, bytes] = read_typed_array_bytes(found, work);
+        return {std::move(after),
+                children{found.source, bytes.offset,
+                         bytes.bytes.size() / detail::validity::typed_array_element_size(found.h.argument),
+                         found.h.argument}};
+    }
+    if (found.h.major != major_type::array) [[unlikely]]
+        return {detail::cursor::fail(error::not_indexable), children{}};
+    return {std::move(rest), children{found.source, found.content_at, found.h.argument, {}}};
+}
+
+inline detail::taken<lazy::children> lazy::read_entries(lazy const &node, detail::budget &work)
+{
+    auto [rest, found] = resolve(node, work);
+    if (!rest) [[unlikely]]
+        return {std::move(rest), children{}};
+    if (found.h.major != major_type::map) [[unlikely]]
+        return {detail::cursor::fail(error::not_indexable), children{}};
+    return {std::move(rest), children{found.source, found.content_at, found.h.argument, {}}};
 }
 
 inline std::expected<lazy, error> lazy_elements::iterator::element_or_error() const
@@ -1390,35 +1732,44 @@ inline lazy_elements::iterator &lazy_elements::iterator::operator++()
         --left;
         return *this;
     }
-    detail::heads::decoder<false> d{detail::validity::subspan(top_level.encoded, offset)};
-    if (auto const r = detail::heads::skip_items(d, 1); !r) [[unlikely]] {
-        failure = r.error();
-        --left;
+    detail::cursor const after = detail::read_with_new_budget(
+        top_level.encoded, [at = std::to_underlying(offset)](detail::cursor whole, detail::budget &) noexcept {
+            return detail::well_formedness::skip_item<false>(std::move(whole).skip(at));
+        });
+    --left;
+    if (!after) [[unlikely]] {
+        failure = after.kind();
         return *this;
     }
-    offset = detail::validity::distance(top_level.encoded, d.encoded);
-    --left;
-    if (left != 0)
-        if (auto const r = detail::validity::check_bytes_left(left, d.encoded.size()); !r) [[unlikely]]
-            failure = r.error();
+    offset = detail::validity::offset{top_level.encoded.size() - after.left()};
+    if (left > after.left()) [[unlikely]]
+        failure = error::too_little_data;
     return *this;
 }
 
-inline void lazy_entries::iterator::find_value()
+inline void lazy_entries::iterator::find_value(detail::cursor at_key)
 {
     if (left == 0)
         return;
-    detail::heads::decoder<false> d{detail::validity::subspan(top_level.encoded, key)};
-    if (auto const r = detail::heads::skip_items(d, 1); !r) [[unlikely]] {
-        failure = r.error();
+    detail::cursor const after = detail::well_formedness::skip_item<false>(std::move(at_key));
+    if (!after) [[unlikely]] {
+        failure = after.kind();
         return;
     }
-    if (auto const fits = detail::validity::check_bytes_left(detail::heads::initial_byte_size, d.encoded.size());
-        !fits) [[unlikely]] {
-        failure = fits.error();
+    if (after.left() < detail::head::initial_byte_size) [[unlikely]] {
+        failure = error::too_little_data;
         return;
     }
-    value = detail::validity::distance(top_level.encoded, d.encoded);
+    value = detail::validity::offset{top_level.encoded.size() - after.left()};
+}
+
+inline lazy_entries::iterator::iterator(lazy::top_level_item t, detail::validity::offset const k,
+                                        std::uint64_t const l)
+    : top_level(std::move(t)), key(k), value(k), left(l)
+{
+    detail::read_with_new_budget(top_level.encoded, [this](detail::cursor whole, detail::budget &) noexcept {
+        find_value(std::move(whole).skip(std::to_underlying(key)));
+    });
 }
 
 inline std::expected<std::pair<lazy, lazy>, error> lazy_entries::iterator::entry_or_error() const
@@ -1445,15 +1796,17 @@ inline lazy_entries::iterator &lazy_entries::iterator::operator++()
         --left;
         return *this;
     }
-    detail::heads::decoder<false> d{detail::validity::subspan(top_level.encoded, value)};
-    if (auto const r = detail::heads::skip_items(d, 1); !r) [[unlikely]] {
-        failure = r.error();
+    detail::read_with_new_budget(top_level.encoded, [this](detail::cursor whole, detail::budget &) noexcept {
+        detail::cursor after =
+            detail::well_formedness::skip_item<false>(std::move(whole).skip(std::to_underlying(value)));
         --left;
-        return *this;
-    }
-    key = detail::validity::distance(top_level.encoded, d.encoded);
-    --left;
-    find_value();
+        if (!after) [[unlikely]] {
+            failure = after.kind();
+            return;
+        }
+        key = detail::validity::offset{top_level.encoded.size() - after.left()};
+        find_value(std::move(after));
+    });
     return *this;
 }
 
@@ -1462,186 +1815,58 @@ inline void lazy::throw_logic_error_if_no_top_level(char const *const message) c
     detail::validity::throw_logic_error_if(top_level.encoded.data() == nullptr, message);
 }
 
+inline std::string_view lazy::encoded() const
+{
+    return detail::read_with_new_budget(
+        top_level.encoded, [at = offset](detail::cursor whole, detail::budget &) noexcept {
+            std::size_t const from = std::min(at, whole.left());
+            detail::cursor rest = std::move(whole).skip(from);
+            std::size_t const size = rest.left();
+            return std::move(rest).take(size).value.text();
+        });
+}
+
 template <borrowed_range_of_bytes Encoded>
 CBOR_ALWAYS_INLINE inline result<lazy> lazy::view(std::shared_ptr<void const> owner, Encoded const &encoded)
 {
-    return result<lazy>(view_or_error(std::move(owner), encoded));
+    return result<lazy>(view_top_level_item(std::move(owner), encoded));
 }
 
 template <owning_range_of_bytes Encoded>
 CBOR_ALWAYS_INLINE inline result<lazy> lazy::view(std::shared_ptr<Encoded const> owner)
 {
-    return result<lazy>(view_or_error(std::move(owner)));
+    return result<lazy>(view_top_level_item(std::move(owner)));
 }
 
 template <owning_range_of_bytes Encoded>
 result<lazy> lazy::adopt(Encoded &&encoded)
 {
-    return result<lazy>(view_or_error(std::make_shared<Encoded const>(std::move(encoded))));
+    return result<lazy>(view_top_level_item(std::make_shared<Encoded const>(std::move(encoded))));
 }
 
 template <borrowed_range_of_bytes Encoded>
-CBOR_ALWAYS_INLINE inline std::expected<lazy, error> lazy::view_or_error(std::shared_ptr<void const> owner,
-                                                                         Encoded const &encoded)
+CBOR_ALWAYS_INLINE inline lazy lazy::view_top_level_item(std::shared_ptr<void const> owner, Encoded const &encoded)
 {
     detail::validity::throw_logic_error_if_empty(
         owner, "cbor::lazy::view: the owner of the encoded data item is empty");
     std::string_view const content =
-        detail::heads::self_described_cbor_content(detail::chars_of(encoded));
+        detail::dom::decoder::self_described_cbor_content(detail::chars_of(encoded));
     return lazy{lazy::top_level_item{std::move(owner), content}, 0, {}};
 }
 
 template <owning_range_of_bytes Encoded>
-CBOR_ALWAYS_INLINE inline std::expected<lazy, error> lazy::view_or_error(std::shared_ptr<Encoded const> owner)
+CBOR_ALWAYS_INLINE inline lazy lazy::view_top_level_item(std::shared_ptr<Encoded const> owner)
 {
     detail::validity::throw_logic_error_if_null(owner, "cbor::lazy::view: the encoded data item is null");
     std::string_view const bytes = detail::chars_of(*owner);
-    return view_or_error(std::shared_ptr<void const>(std::move(owner)), bytes);
+    return view_top_level_item(std::shared_ptr<void const>(std::move(owner)), bytes);
 }
 
-template <class Key, class Entries>
-    requires std::same_as<Key, std::string_view> || std::same_as<Key, std::int64_t> ||
-             std::same_as<Key, detail::heads::head>
-std::expected<typename Entries::iterator, error> lazy::find_key(resolved found, Key const key)
-{
-    if (detail::heads::is_typed_array(found.h)) [[unlikely]]
-        if (auto const bytes = read_typed_array_bytes(found); !bytes) [[unlikely]]
-            return std::unexpected(bytes.error());
-    if (found.h.major != major_type::map) [[unlikely]]
-        return std::unexpected(error::not_indexable);
-    detail::validity::offset const first = detail::validity::distance(found.source.encoded, found.d.encoded);
-    typename Entries::iterator it(std::move(found.source), first, found.h.argument);
-    auto found_at = find_key<typename Entries::iterator, std::default_sentinel_t, Key>(
-        std::move(it), std::default_sentinel, key);
-    if (!found_at) [[unlikely]]
-        return std::unexpected(found_at.error());
-    if (found_at->first == std::default_sentinel && found_at->first.failure != error{}) [[unlikely]]
-        return std::unexpected(found_at->first.failure);
-    return std::move(found_at->first);
-}
-
-template <class Iterator, class Last, class Key>
-    requires std::same_as<Key, std::string_view> || std::same_as<Key, std::int64_t> ||
-             std::same_as<Key, detail::heads::head>
-std::expected<std::pair<Iterator, bool>, error> lazy::find_key(Iterator it, Last const last, Key const key)
-{
-    for (; it != last; ++it) {
-        if (it == std::default_sentinel) [[unlikely]] {
-            if constexpr (!std::same_as<Last, std::default_sentinel_t>)
-                detail::validity::throw_logic_error(
-                    "cbor::lazy: the last iterator is not a later pair of the same map");
-            break;
-        }
-        if (it.failure != error{}) [[unlikely]]
-            return std::unexpected(it.failure);
-        detail::validity::offset const key_at =
-            detail::heads::self_described_cbor_content_at(it.top_level.encoded, it.key);
-        detail::heads::decoder<true> probe{detail::validity::subspan(it.top_level.encoded, key_at)};
-        auto const k = probe.decode_head();
-        if (!k) [[unlikely]]
-            return std::unexpected(k.error());
-        bool equal = false;
-        if constexpr (std::same_as<Key, std::string_view>) {
-            if (k->major == major_type::text_string) {
-                auto const content = probe.decode_string(k->argument);
-                if (!content) [[unlikely]]
-                    return std::unexpected(content.error());
-                equal = *content == key;
-            }
-        } else {
-            auto const same = integer_key_equivalent(probe, *k, key);
-            if (!same) [[unlikely]]
-                return std::unexpected(same.error());
-            equal = *same;
-        }
-        if (equal)
-            return std::pair{std::move(it), true};
-    }
-    return std::pair{std::move(it), false};
-}
-
-inline std::expected<bool, error> lazy::integer_key_equivalent(detail::heads::decoder<true> const &probe,
-                                                               detail::heads::head const &k, std::int64_t const key)
-{
-    return integer_key_equivalent(probe, k, detail::heads::preferred_head_of_integer(key));
-}
-
-CBOR_ALWAYS_INLINE inline std::expected<bool, error>
-lazy::integer_key_equivalent(detail::heads::decoder<true> const &probe, detail::heads::head const &k,
-                             detail::heads::head const &key)
-{
-    detail::heads::head n = k;
-    if (detail::heads::is_bignum(k.major, k.argument)) [[unlikely]] {
-        detail::heads::decoder<true> d = probe;
-        auto const read = d.decode_bignum(k.argument);
-        if (!read) [[unlikely]]
-            return std::unexpected(read.error());
-        if (!*read)
-            return false;
-        n = **read;
-    }
-    return n.argument == key.argument && n.major == key.major;
-}
-
-template <class Entries>
-std::expected<typename Entries::iterator, error> lazy::find(std::string_view const key) const
+inline std::expected<lazy::resolved, error> lazy::resolve_or_error() const
 {
     throw_logic_error_if_no_top_level("cbor::lazy: the lazy holds no top-level item");
-    auto found = resolve(*this);
-    if (!found) [[unlikely]]
-        return std::unexpected(found.error());
-    return find_key(std::move(*found), key);
-}
-
-
-inline std::expected<std::string_view, error> lazy::read_typed_array_element(lazy const &node)
-{
-    node.throw_logic_error_if_no_top_level("cbor::lazy: the lazy holds no top-level item");
-    return detail::validity::substr(node.top_level.encoded, detail::validity::offset{node.offset},
-                                    detail::validity::typed_array_element_size(node.typed_array_tag));
-}
-
-inline std::expected<lazy::resolved, error> lazy::resolve(lazy const &node)
-{
-    if (node.typed_array_tag == 0) [[likely]]
-        return resolve_tag_content(node.top_level, detail::validity::offset{node.offset});
-    auto const element = read_typed_array_element(node);
-    if (!element) [[unlikely]]
-        return std::unexpected(element.error());
-    auto const h =
-        detail::heads::decode_typed_array_element(node.typed_array_tag, *element, detail::validity::index{});
-    if (!h) [[unlikely]]
-        return std::unexpected(h.error());
-    return resolved{node.top_level, *h, detail::heads::decoder<true>{std::string_view{}},
-                    detail::validity::offset{node.offset}};
-}
-
-template <std::integral Index>
-std::expected<lazy, error> lazy::select_index(resolved const &found, Index const i)
-{
-    if (detail::heads::is_typed_array(found.h)) {
-        auto const bytes = read_typed_array_bytes(found);
-        if (!bytes) [[unlikely]]
-            return std::unexpected(bytes.error());
-        std::size_t const size = detail::validity::typed_array_element_size(found.h.argument);
-        auto const position = detail::validity::check_index(i, bytes->bytes.size() / size);
-        if (!position) [[unlikely]]
-            return std::unexpected(position.error());
-        return lazy{found.source, std::to_underlying(detail::validity::element_offset(bytes->offset, size, *position)),
-                    found.h.argument};
-    }
-    if (found.h.major != major_type::array) [[unlikely]]
-        return std::unexpected(error::not_indexable);
-    auto const position = detail::validity::check_index(i, found.h.argument);
-    if (!position) [[unlikely]]
-        return std::unexpected(position.error());
-    detail::heads::decoder<true> d = found.d;
-    if (auto const r = detail::heads::skip_items(d, std::to_underlying(*position)); !r) [[unlikely]]
-        return std::unexpected(r.error());
-    detail::validity::offset const element = detail::validity::distance(found.source.encoded, d.encoded);
-    if (auto const target = detail::heads::decoder<true>(d).decode_head(); !target) [[unlikely]]
-        return std::unexpected(target.error());
-    return lazy{found.source, std::to_underlying(element), {}};
+    return detail::read_with_new_budget(
+        top_level.encoded, [this](detail::cursor, detail::budget &work) { return finish(resolve(*this, work)); });
 }
 
 inline result<std::uint64_t> lazy::size() const
@@ -1652,27 +1877,26 @@ inline result<std::uint64_t> lazy::size() const
 inline std::expected<std::uint64_t, error> lazy::size_or_error() const
 {
     throw_logic_error_if_no_top_level("cbor::lazy: the lazy holds no top-level item");
-    auto const found = resolve(*this);
-    if (!found) [[unlikely]]
-        return std::unexpected(found.error());
-    if (detail::heads::is_typed_array(found->h))
-        return read_typed_array_bytes(*found).transform([&](tag_content const &bytes) -> std::uint64_t {
-            return bytes.bytes.size() / detail::validity::typed_array_element_size(found->h.argument);
+    return detail::read_with_new_budget(
+        top_level.encoded, [this](detail::cursor, detail::budget &work) -> std::expected<std::uint64_t, error> {
+            auto [rest, found] = resolve(*this, work);
+            if (!rest) [[unlikely]]
+                return std::unexpected(rest.kind());
+            if (detail::heads::is_typed_array(found.h)) {
+                auto const [after, bytes] = read_typed_array_bytes(found, work);
+                if (!after) [[unlikely]]
+                    return std::unexpected(after.kind());
+                return bytes.bytes.size() / detail::validity::typed_array_element_size(found.h.argument);
+            }
+            if (found.h.major != major_type::array && found.h.major != major_type::map) [[unlikely]]
+                return std::unexpected(error::not_indexable);
+            return found.h.argument;
         });
-    auto const &[source, h, d, item_at] = *found;
-    if (h.major != major_type::array && h.major != major_type::map) [[unlikely]]
-        return std::unexpected(error::not_indexable);
-    return h.argument;
 }
 
 inline result<bool> lazy::empty() const
 {
-    return result<bool>(empty_or_error());
-}
-
-inline std::expected<bool, error> lazy::empty_or_error() const
-{
-    return size_or_error().transform([](std::uint64_t const n) { return n == 0; });
+    return result<bool>(size_or_error().transform([](std::uint64_t const n) { return n == 0; }));
 }
 
 inline result<cbor::type> lazy::type() const
@@ -1683,44 +1907,41 @@ inline result<cbor::type> lazy::type() const
 inline std::expected<cbor::type, error> lazy::type_or_error() const
 {
     throw_logic_error_if_no_top_level("cbor::lazy::type: the lazy holds no top-level item");
-    if (typed_array_tag != 0) [[unlikely]] {
-        auto const found = resolve(*this);
-        if (!found) [[unlikely]]
-            return std::unexpected(found.error());
-        return detail::heads::type_of(found->h.major, found->h.info, found->h.argument);
-    }
-    auto const h = detail::heads::read_raw_head<true>(top_level.encoded, detail::validity::offset{offset});
-    if (!h) [[unlikely]]
-        return std::unexpected(h.error());
-    if (auto const definite = detail::validity::check_definite_length(h->major, h->info); !definite)
-        [[unlikely]]
-        return std::unexpected(definite.error());
-    if (!detail::heads::is_bignum(h->major, h->argument)) [[likely]]
-        return detail::heads::type_of(h->major, h->info, h->argument);
-    auto const c =
-        detail::heads::starts_with_definite_byte_string(detail::validity::subspan(top_level.encoded, h->at));
-    if (!c) [[unlikely]]
-        return std::unexpected(c.error());
-    if (!*c)
-        return detail::heads::type_of(h->major, h->info, h->argument);
-    detail::heads::decoder<true> d{detail::validity::subspan(top_level.encoded, h->at)};
-    auto const read = d.decode_bignum(h->argument);
-    if (!read) [[unlikely]]
-        return std::unexpected(read.error());
-    if (!*read)
-        return detail::heads::type_of(h->major, h->info, h->argument);
-    detail::heads::head const r = **read;
-    return detail::heads::type_of(r.major, r.info, r.argument);
-}
-
-template <class Iterator>
-std::expected<lazy, error> lazy::value_of(std::expected<Iterator, error> found)
-{
-    if (!found) [[unlikely]]
-        return std::unexpected(found.error());
-    if (*found == std::default_sentinel) [[unlikely]]
-        return std::unexpected(error::key_not_found);
-    return lazy{std::move(found->top_level), std::to_underlying(found->value), {}};
+    return detail::read_with_new_budget(
+        top_level.encoded, [this](detail::cursor, detail::budget &work) -> std::expected<cbor::type, error> {
+            if (typed_array_tag != 0) [[unlikely]] {
+                auto const [rest, found] = resolve(*this, work);
+                if (!rest) [[unlikely]]
+                    return std::unexpected(rest.kind());
+                return detail::heads::type_of(found.h.major, found.h.info, found.h.argument);
+            }
+            auto [content, h] = read_head_within_limits(read_from(top_level.encoded, offset, work));
+            if (!content) [[unlikely]]
+                return std::unexpected(content.kind());
+            cbor::type const of_head = detail::heads::type_of(h.major, h.info, h.argument);
+            if (!detail::heads::is_bignum(h.major, h.argument)) [[likely]]
+                return of_head;
+            detail::fixed<detail::head::initial_byte_size> first;
+            if (!content.peek(first)) [[unlikely]]
+                return std::unexpected(error::too_little_data);
+            detail::head const initial{0, std::to_integer<std::uint8_t>(first.byte<0>())};
+            auto const major = static_cast<major_type>(initial.major());
+            if (initial.info() == detail::head::indefinite_length && major != major_type::unsigned_integer &&
+                major != major_type::negative_integer && major != major_type::tag)
+                return of_head;
+            auto [rest, c] = read_head_within_limits(std::move(content));
+            if (!rest) [[unlikely]]
+                return std::unexpected(rest.kind());
+            if (c.major != major_type::byte_string)
+                return of_head;
+            auto const [after, magnitude] = std::move(rest).take(c.argument);
+            if (!after) [[unlikely]]
+                return std::unexpected(after.kind());
+            auto const n = convert_bignum_to_integer(h.argument, magnitude);
+            if (!n)
+                return of_head;
+            return detail::heads::type_of(n->major, n->info, n->argument);
+        });
 }
 
 inline result<lazy> lazy::at(std::string_view const key) const
@@ -1730,7 +1951,14 @@ inline result<lazy> lazy::at(std::string_view const key) const
 
 inline std::expected<lazy, error> lazy::at_or_error(std::string_view const key) const
 {
-    return value_of(find(key));
+    throw_logic_error_if_no_top_level("cbor::lazy: the lazy holds no top-level item");
+    return detail::read_with_new_budget(
+        top_level.encoded, [this, key](detail::cursor, detail::budget &work) -> std::expected<lazy, error> {
+            auto const [rest, found] = resolve(*this, work);
+            if (!rest) [[unlikely]]
+                return std::unexpected(rest.kind());
+            return finish(find_key(found, key, work));
+        });
 }
 
 template <class Integer>
@@ -1748,29 +1976,14 @@ template <class Integer>
              !std::same_as<Integer, char16_t> && !std::same_as<Integer, char32_t>)
 std::expected<lazy, error> lazy::at_or_error(Integer const key_or_index) const
 {
-    bool const argument_fits = detail::validity::check_integer_argument_range(key_or_index).has_value();
-    return select_integer_key_or_index(
-        argument_fits ? detail::heads::preferred_head_of_integer(key_or_index) : detail::heads::head{}, argument_fits);
-}
-
-inline std::expected<lazy, error> lazy::select_integer_key_or_index(detail::heads::head const &key,
-                                                                    bool const argument_fits) const
-{
     throw_logic_error_if_no_top_level("cbor::lazy: the lazy holds no top-level item");
-    auto found = resolve(*this);
-    if (!found) [[unlikely]]
-        return std::unexpected(found.error());
-    if (found->h.major == major_type::map) {
-        if (!argument_fits) [[unlikely]]
-            return std::unexpected(error::key_not_found);
-        return value_of(find_key(std::move(*found), key));
-    }
-    if (!argument_fits || key.major == major_type::negative_integer) [[unlikely]] {
-        if (found->h.major == major_type::array || detail::heads::is_typed_array(found->h))
-            return std::unexpected(error::index_out_of_bounds);
-        return std::unexpected(error::not_indexable);
-    }
-    return select_index(*found, key.argument);
+    bool const argument_fits = detail::validity::check_integer_argument_range(key_or_index).has_value();
+    detail::heads::head const key =
+        argument_fits ? detail::heads::preferred_head_of_integer(key_or_index) : detail::heads::head{};
+    return detail::read_with_new_budget(
+        top_level.encoded, [this, &key, argument_fits](detail::cursor, detail::budget &work) {
+            return finish(select_integer_key_or_index(*this, key, argument_fits, work));
+        });
 }
 
 template <class T>
@@ -1785,56 +1998,16 @@ template <class T>
 std::expected<std::conditional_t<view_result<T>, ref<T>, T>, error> lazy::get_or_error() const
 {
     throw_logic_error_if_no_top_level("cbor::lazy: the lazy holds no top-level item");
-    if constexpr (std::is_same_v<T, std::span<std::byte const>>) {
-        if (typed_array_tag != 0) {
-            auto const element = read_typed_array_element(*this);
-            if (!element) [[unlikely]]
-                return std::unexpected(element.error());
-            return ref<T>(top_level.owner, std::as_bytes(std::span(*element)));
-        }
-            }
-#ifdef __STDCPP_FLOAT128_T__
-            if constexpr (std::is_same_v<T, std::float128_t>) {
-                if (typed_array_tag != std::to_underlying(rfc8746::tag_number::float128_big_endian) &&
-                    typed_array_tag != std::to_underlying(rfc8746::tag_number::float128_little_endian)) [[unlikely]]
-                    return std::unexpected(error::incorrect_type);
-                auto const element = read_typed_array_element(*this);
-                if (!element) [[unlikely]]
-                    return std::unexpected(element.error());
-                std::array<std::byte, sizeof(std::float128_t)> bits{};
-                std::ranges::copy(std::as_bytes(std::span(*element)), bits.begin());
-                bool const little_endian =
-                    typed_array_tag == std::to_underlying(rfc8746::tag_number::float128_little_endian);
-                if (little_endian != (std::endian::native == std::endian::little))
-                    std::ranges::reverse(bits);
-                return std::bit_cast<std::float128_t>(bits);
-            } else {
-#endif
-                auto found = resolve(*this);
-                if (!found) [[unlikely]]
-                    return std::unexpected(found.error());
-                auto &[source, h, d, item_at] = *found;
-                if constexpr (std::is_same_v<T, typed_array>) {
-                auto const bytes = read_typed_array_bytes(*found);
-                if (!bytes) [[unlikely]]
-                    return std::unexpected(bytes.error());
-                return ref<T>(source.owner, typed_array{h.argument, std::as_bytes(std::span(bytes->bytes))});
-            } else if constexpr (std::is_same_v<T, std::string_view> || std::is_same_v<T, std::span<std::byte const>>) {
-                auto const value = d.template decode_value<T>(h);
-                if (!value) [[unlikely]]
-                    return std::unexpected(value.error());
-                return ref<T>(source.owner, *value);
-            } else if constexpr (std::is_same_v<T, std::string>) {
-                auto const value = d.template decode_value<std::string_view>(h);
-                if (!value) [[unlikely]]
-                    return std::unexpected(value.error());
-                return std::string(*value);
-            } else {
-                return d.template decode_value<T>(h);
-            }
-#ifdef __STDCPP_FLOAT128_T__
-            }
-#endif
+    using read_type = std::conditional_t<std::same_as<T, std::string>, std::string_view, T>;
+    auto read = detail::read_with_new_budget(
+        top_level.encoded,
+        [this](detail::cursor, detail::budget &work) { return finish(read_value<read_type>(*this, work)); });
+    if (!read) [[unlikely]]
+        return std::unexpected(read.error());
+    if constexpr (view_result<T>)
+        return ref<T>(top_level.owner, *read);
+    else
+        return T(*read);
 }
 
 inline result<lazy_elements> lazy::elements() const
@@ -1845,23 +2018,13 @@ inline result<lazy_elements> lazy::elements() const
 inline std::expected<lazy_elements, error> lazy::elements_or_error() const
 {
     throw_logic_error_if_no_top_level("cbor::lazy: the lazy holds no top-level item");
-    auto const found = resolve(*this);
-    if (!found) [[unlikely]]
-        return std::unexpected(found.error());
-    if (detail::heads::is_typed_array(found->h)) {
-        auto const bytes = read_typed_array_bytes(*found);
-        if (!bytes) [[unlikely]]
-            return std::unexpected(bytes.error());
-        return lazy_elements(found->source, bytes->offset,
-                             bytes->bytes.size() /
-                                 detail::validity::typed_array_element_size(found->h.argument),
-                             found->h.argument);
-            }
-            auto const &[source, h, d, item_at] = *found;
-            if (h.major != major_type::array) [[unlikely]]
-                return std::unexpected(error::not_indexable);
-            return lazy_elements(source, detail::validity::distance(source.encoded, d.encoded), h.argument,
-                                 {});
+    return detail::read_with_new_budget(
+               top_level.encoded,
+               [this](detail::cursor, detail::budget &work) { return finish(read_elements(*this, work)); })
+        .transform([](children const &found) {
+            return lazy_elements(found.source, detail::validity::offset{found.offset}, found.count,
+                                 found.typed_array_tag);
+        });
 }
 
 inline result<lazy_entries> lazy::entries() const
@@ -1872,13 +2035,12 @@ inline result<lazy_entries> lazy::entries() const
 inline std::expected<lazy_entries, error> lazy::entries_or_error() const
 {
     throw_logic_error_if_no_top_level("cbor::lazy: the lazy holds no top-level item");
-    auto const found = resolve(*this);
-    if (!found) [[unlikely]]
-        return std::unexpected(found.error());
-    auto const &[source, h, d, item_at] = *found;
-    if (h.major != major_type::map) [[unlikely]]
-        return std::unexpected(error::not_indexable);
-    return lazy_entries(source, detail::validity::distance(source.encoded, d.encoded), h.argument);
+    return detail::read_with_new_budget(
+               top_level.encoded,
+               [this](detail::cursor, detail::budget &work) { return finish(read_entries(*this, work)); })
+        .transform([](children const &found) {
+            return lazy_entries(found.source, detail::validity::offset{found.offset}, found.count);
+        });
 }
 
 inline result<owning<item>> lazy::to_item() const
@@ -1890,20 +2052,25 @@ inline std::expected<owning<item>, error> lazy::to_item_or_error() const
 {
     throw_logic_error_if_no_top_level("cbor::lazy::to_item: the lazy holds no top-level item");
     if (typed_array_tag != 0) [[unlikely]] {
-        auto const h = resolve(*this).transform([](resolved const &found) { return found.h; });
-        if (!h) [[unlikely]]
-            return std::unexpected(h.error());
+        auto const found = resolve_or_error();
+        if (!found) [[unlikely]]
+            return std::unexpected(found.error());
         std::string encoded;
-        detail::heads::append_head(encoded, h->major, h->info, h->argument);
-        return detail::decode_tree<false>(detail::heads::self_described_cbor_content(encoded));
+        detail::heads::append_head(encoded, found->h.major, found->h.info, found->h.argument);
+        return detail::decode_tree<false>(encoded);
     }
     if (offset == 0)
         return detail::decode_tree<false>(top_level.encoded);
-    std::string_view const rest = detail::validity::subspan(top_level.encoded, detail::validity::offset{offset});
-    auto const size = detail::well_formedness::item_size_or_error(rest);
-    if (!size) [[unlikely]]
-        return std::unexpected(size.error());
-    auto const item = detail::validity::substr(rest, detail::validity::offset{0}, *size);
+    auto const item = detail::read_with_new_budget(
+        top_level.encoded, [this](detail::cursor, detail::budget &work) -> std::expected<std::string_view, error> {
+            detail::cursor const after =
+                detail::well_formedness::skip_item<true>(read_from(top_level.encoded, offset, work));
+            if (!after) [[unlikely]]
+                return std::unexpected(after.kind());
+            detail::cursor c = read_from(top_level.encoded, offset, work);
+            std::size_t const size = c.left() - after.left();
+            return std::move(c).take(size).value.text();
+        });
     if (!item) [[unlikely]]
         return std::unexpected(item.error());
     return detail::decode_tree<false>(*item);

@@ -687,8 +687,7 @@ class path
 
     static exact_number number_of(detail::heads::head const &n);
 
-    static std::expected<std::pair<detail::heads::head, detail::heads::decoder<true>>, error>
-    integer_of(detail::heads::head const &n, detail::heads::decoder<true> const content);
+    static detail::taken<detail::heads::head> integer_of(lazy::resolved const &found, detail::budget &work);
 
     static std::partial_ordering compare_numbers(exact_number const &a, exact_number const &b);
 
@@ -699,17 +698,19 @@ class path
         detail::heads::head k;
     };
 
-    static std::expected<comparables, error> comparables_of(lazy const &a, lazy const &b);
+    static detail::taken<comparables> comparables_of(lazy const &a, lazy const &b, detail::budget &work);
 
     static constexpr bool is_number(detail::heads::head const &h);
 
     static std::expected<bool, error> value_equal(lazy const &a, lazy const &b);
 
+    static detail::taken<bool> value_equal(lazy const &a, lazy const &b, detail::budget &work);
+
     static std::expected<bool, error> value_less(lazy const &a, lazy const &b);
 
     using comparable = std::variant<std::monostate, lazy, std::uint64_t>;
 
-    static std::expected<lazy::resolved, error> resolved_of(lazy const &node);
+    static detail::taken<lazy::resolved> resolved_of(lazy const &node, detail::budget &work);
 
     static std::expected<std::optional<exact_number>, error> number_in(lazy const &node);
 
@@ -797,159 +798,158 @@ class path
     static std::optional<std::expected<T, error>> try_walk_bytes(query_view const v, parsed_query const &top,
                                                                  std::string_view const encoded)
     {
-        detail::heads::decoder<true> d{encoded};
-        detail::heads::head h{};
-        std::size_t step = 0;
-        auto const typed_array_elements =
-            [&d](std::uint64_t const tag) -> std::optional<std::expected<std::string_view, error>> {
-            auto const r = d.decode_head();
-            if (!r) [[unlikely]]
-                return std::unexpected(r.error());
-            if (error const c =
-                    detail::validity::check_typed_array_content(tag, r->major, r->argument).error_or(error{});
-                c != error{}) [[unlikely]]
-                return std::unexpected(c);
-            auto const bytes = d.decode_string(r->argument);
-            if (!bytes) [[unlikely]]
-                return std::unexpected(bytes.error());
-            return *bytes;
-        };
-        for (;;) {
-            for (;;) {
+        return detail::read_with_new_budget(
+            encoded, [&](detail::cursor c, detail::budget &work) -> std::optional<std::expected<T, error>> {
+                std::string_view view = encoded;
+                detail::heads::head h{};
+                std::size_t step = 0;
+                auto const typed_array_elements = [](std::uint64_t const tag,
+                                                     detail::cursor content) -> detail::taken<detail::bytes> {
+                    auto [rest, r] = lazy::read_head_within_limits(std::move(content));
+                    if (!rest) [[unlikely]]
+                        return {std::move(rest), detail::bytes{}};
+                    if (error const refused =
+                            detail::validity::check_typed_array_content(tag, r.major, r.argument).error_or(error{});
+                        refused != error{}) [[unlikely]]
+                        return {detail::cursor::fail(refused), detail::bytes{}};
+                    return std::move(rest).take(r.argument);
+                };
                 for (;;) {
-                    detail::heads::decoder const before = d;
-                    auto const t = d.decode_head();
-                    if (!t) [[unlikely]]
-                        return std::unexpected(t.error());
-                    if (t->major != major_type::tag || !detail::heads::is_tag_passed(t->argument)) {
-                        d = before;
+                    for (;;) {
+                        auto [rest, t] = lazy::read_head_within_limits(std::move(c));
+                        if (!rest) [[unlikely]]
+                            return std::unexpected(rest.kind());
+                        c = std::move(rest);
+                        if (t.major == major_type::tag && detail::heads::is_tag_passed(t.argument))
+                            continue;
+                        h = t;
+                        if (h.major != major_type::tag ||
+                            h.argument != std::to_underlying(rfc8949::tag_number::encoded_cbor_data_item))
+                            break;
+                        auto [after, embedded] = lazy::read_byte_string_of_tag(h.argument, std::move(c));
+                        if (!after) [[unlikely]]
+                            return std::unexpected(after.kind());
+                        view = embedded.text();
+                        c = detail::cursor::over(view, work);
+                    }
+                    if (auto const r = detail::validity::check_pending_items(h.major, h.info, h.argument, c.left());
+                        !r) [[unlikely]]
+                        return std::unexpected(r.error());
+                    if (step == top.segment_count)
+                        break;
+                    selector const &each = v.selectors[v.segments[top.segment_at + step].selector_at];
+                    ++step;
+                    if (each.kind == selector::kind::index && h.major == major_type::array) {
+                        auto const position = detail::validity::check_index(each.index, h.argument);
+                        if (!position) [[unlikely]]
+                            return std::unexpected(position.error());
+                        for (std::uint64_t skipped = 0; skipped < std::to_underlying(*position); ++skipped) {
+                            c = detail::well_formedness::skip_item<false>(std::move(c));
+                            if (!c) [[unlikely]]
+                                return std::unexpected(c.kind());
+                        }
+                        continue;
+                    }
+                    if (each.kind == selector::kind::index && detail::heads::is_typed_array(h)) {
+#ifdef __STDCPP_FLOAT128_T__
+                        if constexpr (std::is_same_v<T, std::float128_t>)
+                            return std::nullopt;
+#endif
+                        std::size_t const size = detail::validity::typed_array_element_size(h.argument);
+                        auto [rest, elements] = typed_array_elements(h.argument, std::move(c));
+                        if (!rest) [[unlikely]]
+                            return std::unexpected(rest.kind());
+                        std::size_t const elements_at = view.size() - rest.left() - elements.size();
+                        auto const position = detail::validity::check_index(each.index, elements.size() / size);
+                        if (!position) [[unlikely]]
+                            return std::unexpected(position.error());
+                        auto [after, element] =
+                            lazy::read_from(view,
+                                            elements_at + static_cast<std::size_t>(std::to_underlying(*position)) * size,
+                                            work)
+                                .take(size);
+                        if constexpr (std::is_same_v<T, std::span<std::byte const>>)
+                            if (step == top.segment_count)
+                                return element.span();
+                        if (size > sizeof(std::uint64_t)) [[unlikely]]
+                            return std::unexpected(error::incorrect_type);
+                        if (step != top.segment_count) [[unlikely]]
+                            return std::unexpected(error::not_indexable);
+                        h = lazy::head_of_typed_array_element(h.argument, element);
+                        c = std::move(rest);
                         break;
                     }
-                }
-                auto const c = d.decode_head();
-                if (!c) [[unlikely]]
-                    return std::unexpected(c.error());
-                h = *c;
-                if (h.major != major_type::tag ||
-                    h.argument != std::to_underlying(rfc8949::tag_number::encoded_cbor_data_item))
-                    break;
-                auto const r = d.decode_head();
-                if (!r) [[unlikely]]
-                    return std::unexpected(r.error());
-                if (!detail::validity::check_tag_content(h.argument, r->major).has_value()) [[unlikely]]
-                    return std::unexpected(error::inadmissible_type_for_tag_content);
-                auto const embedded = d.decode_string(r->argument);
-                if (!embedded) [[unlikely]]
-                    return std::unexpected(embedded.error());
-                d = detail::heads::decoder<true>{*embedded};
-            }
-            if (auto const r =
-                    detail::validity::check_pending_items(h.major, h.info, h.argument, d.encoded.size());
-                !r) [[unlikely]]
-                return std::unexpected(r.error());
-            if (step == top.segment_count)
-                break;
-            selector const &each = v.selectors[v.segments[top.segment_at + step].selector_at];
-            ++step;
-            if (each.kind == selector::kind::index && h.major == major_type::array) {
-                auto const position = detail::validity::check_index(each.index, h.argument);
-                if (!position) [[unlikely]]
-                    return std::unexpected(position.error());
-                if (auto const r = detail::heads::skip_items(d, std::to_underlying(*position)); !r) [[unlikely]]
-                    return std::unexpected(r.error());
-                continue;
-            }
-            if (each.kind == selector::kind::index && detail::heads::is_typed_array(h)) {
-#ifdef __STDCPP_FLOAT128_T__
-                if constexpr (std::is_same_v<T, std::float128_t>)
-                    return std::nullopt;
-#endif
-                auto const elements = typed_array_elements(h.argument);
-                if (!elements) [[unlikely]]
-                    return std::nullopt;
-                if (!*elements) [[unlikely]]
-                    return std::unexpected(elements->error());
-                auto const position = detail::validity::check_index(
-                    each.index, (*elements)->size() / detail::validity::typed_array_element_size(h.argument));
-                if (!position) [[unlikely]]
-                    return std::unexpected(position.error());
-                if constexpr (std::is_same_v<T, std::span<std::byte const>>)
-                    if (step == top.segment_count)
-                        return std::as_bytes(detail::validity::element_span(
-                            **elements, *position, detail::validity::typed_array_element_size(h.argument)));
-                auto const element = detail::heads::decode_typed_array_element(h.argument, **elements, *position);
-                if (!element) [[unlikely]]
-                    return std::unexpected(element.error());
-                if (step != top.segment_count) [[unlikely]]
-                    return std::unexpected(error::not_indexable);
-                h = *element;
-                break;
-            }
-            if (detail::heads::is_typed_array(h)) [[unlikely]]
-                if (auto const elements = typed_array_elements(h.argument); elements && !*elements) [[unlikely]]
-                    return std::unexpected(elements->error());
-            if (h.major != major_type::map) [[unlikely]]
-                return std::unexpected(error::not_indexable);
-            std::string_view const key =
-                each.kind == selector::kind::key ? std::string_view(std::span(v.keys).subspan(each.key_at, each.key_size)) : std::string_view{};
-            detail::heads::decoder<false> named{key};
-            if (each.kind == selector::kind::key) {
-                auto const n = named.decode_head();
-                if (!n) [[unlikely]]
-                    return std::unexpected(error::invalid_path);
-                if (n->major != major_type::text_string) [[unlikely]]
-                    return std::nullopt;
-            }
-            bool found = false;
-            for (std::uint64_t i = 0; i < h.argument && !found; ++i) {
-                detail::heads::decoder probe = d;
-                probe.encoded = detail::validity::subspan(
-                    probe.encoded,
-                    detail::heads::self_described_cbor_content_at(probe.encoded, detail::validity::offset{}));
-                auto const k = probe.decode_head();
-                if (!k) [[unlikely]]
-                    return std::unexpected(k.error());
-                if (each.kind == selector::kind::key) {
-                    if (k->major == major_type::text_string) {
-                        auto const content = probe.decode_string(k->argument);
+                    if (detail::heads::is_typed_array(h)) [[unlikely]]
+                        if (auto elements = typed_array_elements(h.argument, lazy::read_from(view, view.size() - c.left(), work));
+                            !elements.rest) [[unlikely]]
+                            return std::unexpected(elements.rest.kind());
+                    if (h.major != major_type::map) [[unlikely]]
+                        return std::unexpected(error::not_indexable);
+                    detail::bytes named;
+                    detail::heads::head key{};
+                    if (each.kind == selector::kind::key) {
+                        auto [content, n] = detail::read_head(detail::cursor::over(v.keys, work).skip(each.key_at));
                         if (!content) [[unlikely]]
-                            return std::unexpected(content.error());
-                        found = *content == named.encoded;
+                            return std::unexpected(error::invalid_path);
+                        if (static_cast<major_type>(n.major()) != major_type::text_string) [[unlikely]]
+                            return std::nullopt;
+                        auto [rest, text] = std::move(content).take(n.argument);
+                        if (!rest) [[unlikely]]
+                            return std::unexpected(error::invalid_path);
+                        named = text;
+                    } else {
+                        key = detail::heads::preferred_head_of_integer(each.index);
                     }
-                } else {
-                    auto const same = lazy::integer_key_equivalent(probe, *k, each.index);
-                    if (!same) [[unlikely]]
-                        return std::nullopt;
-                    found = *same;
+                    bool found = false;
+                    for (std::uint64_t i = 0; i < h.argument && !found; ++i) {
+                        std::size_t const key_at = view.size() - c.left();
+                        auto [content, k] = lazy::read_head_within_limits(
+                            lazy::read_from(view, lazy::pass_self_described_cbor_tags(view, key_at, work), work));
+                        if (!content) [[unlikely]]
+                            return std::unexpected(content.kind());
+                        if (each.kind == selector::kind::key) {
+                            if (k.major == major_type::text_string) {
+                                auto [rest, text] = std::move(content).take(k.argument);
+                                if (!rest) [[unlikely]]
+                                    return std::unexpected(rest.kind());
+                                found = text == named;
+                            }
+                        } else {
+                            auto [rest, same] = lazy::integer_key_equivalent(std::move(content), k, key);
+                            if (!rest) [[unlikely]]
+                                return std::nullopt;
+                            found = same;
+                        }
+                        c = detail::well_formedness::skip_item<false>(std::move(c));
+                        if (!c) [[unlikely]]
+                            return std::unexpected(c.kind());
+                        if (!found) {
+                            c = detail::well_formedness::skip_item<false>(std::move(c));
+                            if (!c) [[unlikely]]
+                                return std::unexpected(c.kind());
+                        }
+                    }
+                    if (!found) [[unlikely]]
+                        return std::unexpected(error::key_not_found);
                 }
-                if (auto const r = detail::heads::skip_items(d, 1); !r) [[unlikely]]
-                    return std::unexpected(r.error());
-                if (!found)
-                    if (auto const r = detail::heads::skip_items(d, 1); !r) [[unlikely]]
-                        return std::unexpected(r.error());
-            }
-            if (!found) [[unlikely]]
-                return std::unexpected(error::key_not_found);
-        }
-        if constexpr (std::is_same_v<T, typed_array>) {
-            if (h.major != major_type::tag) [[unlikely]]
-                return std::unexpected(error::incorrect_type);
-            if (error const r = detail::validity::check_typed_array(h.argument, 0).error_or(error{});
-                r != error{}) [[unlikely]]
-                return std::unexpected(r);
-            auto const bytes = typed_array_elements(h.argument);
-            if (!bytes) [[unlikely]]
-                return std::nullopt;
-            if (!*bytes) [[unlikely]]
-                return std::unexpected(bytes->error());
-            return typed_array{h.argument, std::as_bytes(std::span(**bytes))};
+                if constexpr (std::is_same_v<T, typed_array>) {
+                    if (h.major != major_type::tag) [[unlikely]]
+                        return std::unexpected(error::incorrect_type);
+                    if (error const r = detail::validity::check_typed_array(h.argument, 0).error_or(error{});
+                        r != error{}) [[unlikely]]
+                        return std::unexpected(r);
+                    auto [rest, bytes] = typed_array_elements(h.argument, std::move(c));
+                    if (!rest) [[unlikely]]
+                        return std::unexpected(rest.kind());
+                    return typed_array{h.argument, bytes.span()};
 #ifdef __STDCPP_FLOAT128_T__
-        } else if constexpr (std::is_same_v<T, std::float128_t>) {
-            return std::nullopt;
+                } else if constexpr (std::is_same_v<T, std::float128_t>) {
+                    return std::nullopt;
 #endif
-        } else {
-            return d.template decode_value<T>(h);
-        }
+                } else {
+                    return lazy::finish(lazy::read_scalar<T>(h, std::move(c)));
+                }
+            });
     }
 
     template <class T>
@@ -970,7 +970,7 @@ class path
     template <class T>
     static std::expected<T, error> walk_bytes(query_view const v, parsed_query const &top, std::string_view const encoded)
     {
-        std::string_view const content = detail::heads::self_described_cbor_content(encoded);
+        std::string_view const content = detail::dom::decoder::self_described_cbor_content(encoded);
         auto const walked = try_walk_bytes<T>(v, top, content);
         if (walked) [[likely]]
             return *walked;
@@ -986,8 +986,7 @@ class path
         root.throw_logic_error_if_no_top_level("cbor::lazy::at_path: the lazy holds no top-level item");
         if (root.typed_array_tag != 0) [[unlikely]]
             return walk_query<T>(v, top, root);
-        auto const walked = try_walk_bytes<T>(
-            v, top, detail::validity::subspan(root.top_level.encoded, detail::validity::offset{root.offset}));
+        auto const walked = try_walk_bytes<T>(v, top, root.encoded());
         if (walked) [[likely]]
             return *walked;
         return walk_query<T>(v, top, root);
@@ -1235,10 +1234,7 @@ private:
     static result<T> apply_query(query<T> const &e, std::shared_ptr<void const> owner,
                                  std::string_view const encoded)
     {
-        auto const root = lazy::view_or_error(std::move(owner), encoded);
-        if (!root) [[unlikely]]
-            return result<T>(std::unexpect, root.error());
-        return result<T>(apply_query_or_error(e, *root));
+        return result<T>(apply_query_or_error(e, lazy::view_top_level_item(std::move(owner), encoded)));
     }
 
     template <class T>
@@ -1365,12 +1361,15 @@ class is_valid_path
 inline std::expected<lazy, error> path::select_index(lazy const &node, std::int64_t const index)
 {
     node.throw_logic_error_if_no_top_level("cbor::lazy: the lazy holds no top-level item");
-    auto found = lazy::resolve(node);
-    if (!found) [[unlikely]]
-        return std::unexpected(found.error());
-    if (found->h.major != major_type::array && !detail::heads::is_typed_array(found->h))
-        return lazy::value_of(lazy::find_key(std::move(*found), index));
-    return lazy::select_index(*found, index);
+    return detail::read_with_new_budget(
+        node.top_level.encoded, [&node, index](detail::cursor, detail::budget &work) -> std::expected<lazy, error> {
+            auto const [rest, found] = lazy::resolve(node, work);
+            if (!rest) [[unlikely]]
+                return std::unexpected(rest.kind());
+            if (found.h.major != major_type::array && !detail::heads::is_typed_array(found.h))
+                return lazy::finish(lazy::find_key(found, detail::heads::preferred_head_of_integer(index), work));
+            return lazy::finish(lazy::select_index(found, index, work));
+        });
 }
 
 template <std::size_t N>
@@ -1382,39 +1381,57 @@ result<lazy> lazy::at(edn_literal<N> const &key) const
 template <std::size_t N>
 std::expected<lazy, error> lazy::at_or_error(edn_literal<N> const &key) const
 {
+    throw_logic_error_if_no_top_level("cbor::lazy: the lazy holds no top-level item");
     std::string_view const encoded(std::span(key.encoded));
-    auto const h = detail::heads::decoder<false>{encoded}.decode_head();
-    if (h && (h->major == major_type::unsigned_integer || h->major == major_type::negative_integer))
-        return select_integer_key_or_index(*h, true);
+    auto const selected = detail::read_with_new_budget(
+        top_level.encoded,
+        [this, encoded](detail::cursor, detail::budget &work) -> std::optional<std::expected<lazy, error>> {
+            auto const [rest, h] = detail::read_head(detail::cursor::over(encoded, work));
+            auto const major = static_cast<major_type>(h.major());
+            if (!rest || (major != major_type::unsigned_integer && major != major_type::negative_integer))
+                return std::nullopt;
+            return finish(select_integer_key_or_index(
+                *this, detail::heads::head{major, static_cast<std::uint8_t>(h.info()), h.argument}, true, work));
+        });
+    if (selected)
+        return *selected;
     return path::find_key(*this, encoded);
 }
 
 inline std::expected<lazy, error> path::find_key(lazy const &node, std::string_view const key)
 {
-    detail::heads::decoder<false> text_key{key};
-    auto const literal = text_key.decode_head();
     node.throw_logic_error_if_no_top_level("cbor::lazy: the lazy holds no top-level item");
-    auto found = lazy::resolve(node);
-    if (!found) [[unlikely]]
-        return std::unexpected(found.error());
-    if (literal && literal->major == major_type::text_string)
-        return lazy::value_of(lazy::find_key(std::move(*found), text_key.encoded));
-    auto [source, h, d, item_at] = *found;
-    if (h.major != major_type::map) [[unlikely]]
-        return std::unexpected(error::not_indexable);
-    for (std::uint64_t i = 0; i < h.argument; ++i) {
-        detail::validity::offset const start = detail::validity::distance(source.encoded, d.encoded);
-        if (auto const r = detail::heads::skip_items(d, 1); !r) [[unlikely]]
-            return std::unexpected(r.error());
-        auto const match = detail::validity::keys_equivalent(source, start, key, detail::validity::offset{});
-        if (!match) [[unlikely]]
-            return std::unexpected(match.error());
-        if (*match)
-            return lazy{source, std::to_underlying(detail::validity::distance(source.encoded, d.encoded)), {}};
-        if (auto const r = detail::heads::skip_items(d, 1); !r) [[unlikely]]
-            return std::unexpected(r.error());
+    return detail::read_with_new_budget(
+        node.top_level.encoded, [&node, key](detail::cursor, detail::budget &work) -> std::expected<lazy, error> {
+            auto [text, literal] = detail::read_head(detail::cursor::over(key, work));
+            auto const [rest, found] = lazy::resolve(node, work);
+            if (!rest) [[unlikely]]
+                return std::unexpected(rest.kind());
+            if (text && static_cast<major_type>(literal.major()) == major_type::text_string) {
+                std::size_t const size = text.left();
+                return lazy::finish(lazy::find_key(found, std::move(text).take(size).value.text(), work));
+            }
+            if (found.h.major != major_type::map) [[unlikely]]
+                return std::unexpected(error::not_indexable);
+            std::size_t at = found.content_at;
+            for (std::uint64_t i = 0; i < found.h.argument; ++i) {
+                detail::cursor after_key =
+                    detail::well_formedness::skip_item<false>(lazy::read_from(found.source.encoded, at, work));
+                if (!after_key) [[unlikely]]
+                    return std::unexpected(after_key.kind());
+                auto const [compared, match] =
+                    detail::canonical_ids::keys_equivalent(found.source, at, key, 0, work);
+                if (!compared) [[unlikely]]
+                    return std::unexpected(compared.kind());
+                if (match)
+                    return lazy{found.source, found.source.encoded.size() - after_key.left(), {}};
+                detail::cursor const after_value = detail::well_formedness::skip_item<false>(std::move(after_key));
+                if (!after_value) [[unlikely]]
+                    return std::unexpected(after_value.kind());
+                at = found.source.encoded.size() - after_value.left();
             }
             return std::unexpected(error::key_not_found);
+        });
 }
 
 inline path::exact_number path::number_of(detail::heads::head const &n)
@@ -1435,20 +1452,22 @@ inline path::exact_number path::number_of(detail::heads::head const &n)
     return {false, true, true, static_cast<std::uint64_t>(-d) - 1u, 0.0};
 }
 
-inline std::expected<std::pair<detail::heads::head, detail::heads::decoder<true>>, error>
-path::integer_of(detail::heads::head const &n, detail::heads::decoder<true> const content)
+inline detail::taken<detail::heads::head> path::integer_of(lazy::resolved const &found, detail::budget &work)
 {
-    if (!detail::heads::is_bignum(n.major, n.argument))
-        return std::pair{n, content};
-    if (!detail::heads::starts_with_definite_byte_string(content.encoded).value_or(false))
-        return std::pair{n, content};
-    detail::heads::decoder<true> d = content;
-    auto const read = d.decode_bignum(n.argument);
-    if (!read) [[unlikely]]
-        return std::unexpected(read.error());
-    if (!*read)
-        return std::pair{n, content};
-    return std::pair{**read, d};
+    detail::cursor content = lazy::read_from(found.source.encoded, found.content_at, work);
+    if (!detail::heads::is_bignum(found.h.major, found.h.argument))
+        return {std::move(content), found.h};
+    auto [rest, c] =
+        lazy::read_head_within_limits(lazy::read_from(found.source.encoded, found.content_at, work));
+    if (!rest || c.major != major_type::byte_string)
+        return {std::move(content), found.h};
+    auto [after, magnitude] = std::move(rest).take(c.argument);
+    if (!after) [[unlikely]]
+        return {std::move(after), detail::heads::head{}};
+    auto const n = lazy::convert_bignum_to_integer(found.h.argument, magnitude);
+    if (!n)
+        return {std::move(content), found.h};
+    return {std::move(after), *n};
 }
 
 inline std::partial_ordering path::compare_numbers(exact_number const &a, exact_number const &b)
@@ -1484,120 +1503,108 @@ inline std::partial_ordering path::compare_numbers(exact_number const &a, exact_
     return a.integral ? order : 0 <=> order;
 }
 
-inline std::expected<std::pair<std::uint64_t, detail::validity::offset>, error>
-detail::canonical_ids::intern_value(lazy::top_level_item const &source, validity::offset const at)
+inline detail::taken<std::pair<std::uint64_t, std::size_t>>
+detail::canonical_ids::intern_value(lazy::top_level_item const &source, std::size_t const at, budget &work)
 {
+    using interned = std::pair<std::uint64_t, std::size_t>;
     if (auto const r = detail::validity::check_recursion_limit(); !r) [[unlikely]]
-        return std::unexpected(r.error());
-    auto const resolved = lazy::resolve_container(source, at);
-    if (!resolved) [[unlikely]]
-        return std::unexpected(resolved.error());
-    lazy::top_level_item const &inner = resolved->source;
-    auto const folded = path::integer_of(resolved->h, resolved->d);
-    if (!folded) [[unlikely]]
-        return std::unexpected(folded.error());
-    detail::heads::head const h = folded->first;
-    detail::heads::decoder<true> d = folded->second;
-    auto const end = [&](detail::validity::offset const inner_end) -> std::expected<detail::validity::offset, error> {
-        if (inner.encoded.data() == source.encoded.data())
-            return inner_end;
-        detail::heads::decoder<true> outer{detail::validity::subspan(source.encoded, at)};
-        if (auto const r = detail::heads::skip_items(outer, 1); !r) [[unlikely]]
-            return std::unexpected(r.error());
-        return detail::validity::distance(source.encoded, outer.encoded);
+        return {cursor::fail(r.error()), interned{}};
+    auto [resolved_rest, resolved] = lazy::resolve_container(source, at, work);
+    if (!resolved_rest) [[unlikely]]
+        return {std::move(resolved_rest), interned{}};
+    lazy::top_level_item const &inner = resolved.source;
+    auto [content, h] = path::integer_of(resolved, work);
+    if (!content) [[unlikely]]
+        return {std::move(content), interned{}};
+    auto const done = [&](std::uint64_t const id, cursor end_of_inner) -> taken<interned> {
+        if (inner.encoded.data() == source.encoded.data()) {
+            std::size_t const end = inner.encoded.size() - end_of_inner.left();
+            return {std::move(end_of_inner), interned{id, end}};
+        }
+        cursor outer = well_formedness::skip_item<false>(lazy::read_from(source.encoded, at, work));
+        std::size_t const end = source.encoded.size() - outer.left();
+        return {std::move(outer), interned{id, end}};
     };
-    auto const done = [&](std::uint64_t const id) -> std::expected<std::pair<std::uint64_t, detail::validity::offset>, error> {
-        auto const e = end(detail::validity::distance(inner.encoded, d.encoded));
-        if (!e) [[unlikely]]
-            return std::unexpected(e.error());
-        return std::pair{id, *e};
-    };
-        bool const integral = h.major == major_type::unsigned_integer || h.major == major_type::negative_integer;
+    bool const integral = h.major == major_type::unsigned_integer || h.major == major_type::negative_integer;
     bool const floating = detail::heads::is_floating_point(h.major, h.info);
     if (integral || floating) {
         path::exact_number const n = path::number_of(h);
         if (n.nan) {
             mark_unequal();
-            return done(id_of(kind::nan, 0, {}));
+            return done(id_of(kind::nan, 0, {}), std::move(content));
         }
         if (n.integral)
-            return done(id_of(n.negative ? kind::negative_integer : kind::positive_integer, n.magnitude, {}));
-        return done(id_of(kind::floating, std::bit_cast<std::uint64_t>(n.value), {}));
+            return done(id_of(n.negative ? kind::negative_integer : kind::positive_integer, n.magnitude, {}),
+                        std::move(content));
+        return done(id_of(kind::floating, std::bit_cast<std::uint64_t>(n.value), {}), std::move(content));
     }
     switch (h.major) {
     case major_type::byte_string:
     case major_type::text_string: {
-        auto const s = d.decode_string(h.argument);
-        if (!s) [[unlikely]]
-            return std::unexpected(s.error());
-        return done(id_of(
-            {h.major == major_type::byte_string ? kind::byte_string : kind::text_string, 0, *s, children_end(), 0}));
+        auto [rest, s] = std::move(content).take(h.argument);
+        if (!rest) [[unlikely]]
+            return {std::move(rest), interned{}};
+        return done(id_of({h.major == major_type::byte_string ? kind::byte_string : kind::text_string, 0, s,
+                           children_end(), 0}),
+                    std::move(rest));
     }
     case major_type::array:
     case major_type::map: {
         bool const map = h.major == major_type::map;
-        if (auto const r = detail::validity::check_pending_items(h.major, h.info, h.argument, d.encoded.size()); !r)
+        if (auto const r = detail::validity::check_pending_items(h.major, h.info, h.argument, content.left()); !r)
             [[unlikely]]
-            return std::unexpected(r.error());
-        auto const child = [&]() -> std::expected<std::uint64_t, error> {
-            auto const c = intern_value(inner, detail::validity::distance(inner.encoded, d.encoded));
-            if (!c) [[unlikely]]
-                return std::unexpected(c.error());
-            d.encoded = detail::validity::subspan(inner.encoded, c->second);
-            return c->first;
-        };
+            return {cursor::fail(r.error()), interned{}};
+        std::size_t next = inner.encoded.size() - content.left();
         std::vector<std::uint64_t> items;
         std::vector<std::pair<std::uint64_t, std::uint64_t>> key_value_pairs;
         for (std::uint64_t i = 0; i < h.argument; ++i) {
-            auto const key = child();
-            if (!key) [[unlikely]]
-                return std::unexpected(key.error());
+            auto const [key_rest, key] = intern_value(inner, next, work);
+            if (!key_rest) [[unlikely]]
+                return {cursor::fail(key_rest.kind()), interned{}};
+            next = key.second;
             if (!map) {
-                items.push_back(*key);
+                items.push_back(key.first);
                 continue;
             }
-            auto const value = child();
-            if (!value) [[unlikely]]
-                return std::unexpected(value.error());
-            key_value_pairs.emplace_back(*key, *value);
+            auto const [value_rest, value] = intern_value(inner, next, work);
+            if (!value_rest) [[unlikely]]
+                return {cursor::fail(value_rest.kind()), interned{}};
+            next = value.second;
+            key_value_pairs.emplace_back(key.first, value.first);
         }
         if (map)
-            return done(id_of(std::move(key_value_pairs)));
-        return done(id_of(kind::array, 0, items));
+            return done(id_of(std::move(key_value_pairs)), lazy::read_from(inner.encoded, next, work));
+        return done(id_of(kind::array, 0, items), lazy::read_from(inner.encoded, next, work));
     }
     case major_type::tag: {
-        auto const content = intern_value(inner, detail::validity::distance(inner.encoded, d.encoded));
-        if (!content) [[unlikely]]
-            return std::unexpected(content.error());
-        d.encoded = detail::validity::subspan(inner.encoded, content->second);
-        std::array<std::uint64_t, 1> const item{content->first};
-        return done(id_of(kind::tag, h.argument, item));
+        auto const [rest, tagged] = intern_value(inner, inner.encoded.size() - content.left(), work);
+        if (!rest) [[unlikely]]
+            return {cursor::fail(rest.kind()), interned{}};
+        std::array<std::uint64_t, 1> const item{tagged.first};
+        return done(id_of(kind::tag, h.argument, item), lazy::read_from(inner.encoded, tagged.second, work));
     }
     default: {
-        if (error const c = detail::validity::check_simple_value(h.info, h.argument).error_or(error{}); c != error{})
-            [[unlikely]]
-            return std::unexpected(c);
         std::array<std::uint64_t, 1> const info{h.info};
-        return done(id_of(kind::simple, h.argument, info));
+        return done(id_of(kind::simple, h.argument, info), std::move(content));
     }
     }
 }
 
-inline std::expected<path::comparables, error> path::comparables_of(lazy const &a, lazy const &b)
+inline detail::taken<path::comparables> path::comparables_of(lazy const &a, lazy const &b, detail::budget &work)
 {
-    auto x = resolved_of(a);
-    if (!x) [[unlikely]]
-        return std::unexpected(x.error());
-    auto y = resolved_of(b);
-    if (!y) [[unlikely]]
-        return std::unexpected(y.error());
-    auto const x_number = integer_of(x->h, x->d);
-    if (!x_number) [[unlikely]]
-        return std::unexpected(x_number.error());
-    auto const y_number = integer_of(y->h, y->d);
-    if (!y_number) [[unlikely]]
-        return std::unexpected(y_number.error());
-    return comparables{std::move(*x), std::move(*y), x_number->first, y_number->first};
+    auto [x_rest, x] = resolved_of(a, work);
+    if (!x_rest) [[unlikely]]
+        return {std::move(x_rest), comparables{}};
+    auto [y_rest, y] = resolved_of(b, work);
+    if (!y_rest) [[unlikely]]
+        return {std::move(y_rest), comparables{}};
+    auto [h_rest, h] = integer_of(x, work);
+    if (!h_rest) [[unlikely]]
+        return {std::move(h_rest), comparables{}};
+    auto [k_rest, k] = integer_of(y, work);
+    if (!k_rest) [[unlikely]]
+        return {std::move(k_rest), comparables{}};
+    return {std::move(k_rest), comparables{std::move(x), std::move(y), h, k}};
 }
 
 constexpr bool path::is_number(detail::heads::head const &h)
@@ -1608,98 +1615,114 @@ constexpr bool path::is_number(detail::heads::head const &h)
 
 inline std::expected<bool, error> path::value_equal(lazy const &a, lazy const &b)
 {
+    return detail::read_with_new_budget(
+        a.top_level.encoded,
+        [&a, &b](detail::cursor, detail::budget &work) { return lazy::finish(value_equal(a, b, work)); });
+}
+
+inline detail::taken<bool> path::value_equal(lazy const &a, lazy const &b, detail::budget &work)
+{
     if (auto const r = detail::validity::check_recursion_limit(); !r) [[unlikely]]
-        return std::unexpected(r.error());
-    auto const comparison = comparables_of(a, b);
-    if (!comparison) [[unlikely]]
-        return std::unexpected(comparison.error());
-    auto const &[x, y, h, k] = *comparison;
+        return {detail::cursor::fail(r.error()), false};
+    auto [compared, comparison] = comparables_of(a, b, work);
+    if (!compared) [[unlikely]]
+        return {std::move(compared), false};
+    auto const &[x, y, h, k] = comparison;
     if (is_number(h) && is_number(k))
-        return compare_numbers(number_of(h), number_of(k)) == 0;
-    if (h.major != k.major || detail::heads::is_floating_point(h.major, h.info) || detail::heads::is_floating_point(k.major, k.info))
-        return false;
-    detail::validity::offset const x_content = detail::validity::distance(x.source.encoded, x.d.encoded);
-    detail::validity::offset const y_content = detail::validity::distance(y.source.encoded, y.d.encoded);
+        return {std::move(compared), compare_numbers(number_of(h), number_of(k)) == 0};
+    if (h.major != k.major || detail::heads::is_floating_point(h.major, h.info) ||
+        detail::heads::is_floating_point(k.major, k.info))
+        return {std::move(compared), false};
     switch (h.major) {
     case major_type::byte_string:
     case major_type::text_string: {
-        detail::heads::decoder d = x.d;
-        detail::heads::decoder e = y.d;
-        auto const s = d.decode_string(h.argument);
-        if (!s) [[unlikely]]
-            return std::unexpected(s.error());
-        auto const t = e.decode_string(k.argument);
-        if (!t) [[unlikely]]
-            return std::unexpected(t.error());
-        return *s == *t;
-            }
-            case major_type::array: {
-                if (h.argument != k.argument)
-                    return false;
-                auto const left = a.elements_or_error();
-                if (!left) [[unlikely]]
-                    return std::unexpected(left.error());
-                auto const right = b.elements_or_error();
-                if (!right) [[unlikely]]
-                    return std::unexpected(right.error());
-                auto j = right->begin();
-                for (auto i = left->begin(); i != left->end(); ++i) {
-                    auto const element = i.element_or_error();
-                    auto const other = j.element_or_error();
-                    if (!element) [[unlikely]]
-                        return std::unexpected(element.error());
-                    if (!other) [[unlikely]]
-                        return std::unexpected(other.error());
-                    auto const same = value_equal(*element, *other);
-                    if (!same || !*same)
-                        return same;
-                    ++j;
-                }
-                return true;
-            }
-            case major_type::map: {
-                if (h.argument != k.argument)
-                    return false;
-                detail::canonical_ids ids;
-                auto const p = ids.intern_value(a.top_level, detail::validity::offset{a.offset});
-                if (!p) [[unlikely]]
-                    return std::unexpected(p.error());
-                auto const q = ids.intern_value(b.top_level, detail::validity::offset{b.offset});
-                if (!q) [[unlikely]]
-                    return std::unexpected(q.error());
-                return !ids.unequal() && p->first == q->first;
-            }
-            case major_type::tag:
-                if (h.argument != k.argument)
-                    return false;
-                return value_equal(lazy{x.source, std::to_underlying(x_content), {}},
-                                   lazy{y.source, std::to_underlying(y_content), {}});
-            default:
-                return h.info == k.info && h.argument == k.argument;
-            }
+        auto [s_rest, s] = lazy::read_from(x.source.encoded, x.content_at, work).take(h.argument);
+        if (!s_rest) [[unlikely]]
+            return {std::move(s_rest), false};
+        auto [t_rest, t] = lazy::read_from(y.source.encoded, y.content_at, work).take(k.argument);
+        if (!t_rest) [[unlikely]]
+            return {std::move(t_rest), false};
+        return {std::move(t_rest), s == t};
+    }
+    case major_type::array: {
+        if (h.argument != k.argument)
+            return {std::move(compared), false};
+        auto const items_exceed_bytes = [](lazy::resolved const &found) {
+            return detail::validity::check_pending_items(found.h.major, found.h.info, found.h.argument,
+                                                         found.source.encoded.size() - found.content_at)
+                .error_or(error{});
+        };
+        if (error const r = items_exceed_bytes(x); r != error{}) [[unlikely]]
+            return {detail::cursor::fail(r), false};
+        if (error const r = items_exceed_bytes(y); r != error{}) [[unlikely]]
+            return {detail::cursor::fail(r), false};
+        std::size_t x_at = x.content_at;
+        std::size_t y_at = y.content_at;
+        for (std::uint64_t left = h.argument; left != 0;) {
+            auto same = value_equal(lazy{x.source, x_at, {}}, lazy{y.source, y_at, {}}, work);
+            if (!same.rest || !same.value)
+                return same;
+            --left;
+            if (left == 0)
+                break;
+            detail::cursor const after_x =
+                detail::well_formedness::skip_item<false>(lazy::read_from(x.source.encoded, x_at, work));
+            detail::cursor const after_y =
+                detail::well_formedness::skip_item<false>(lazy::read_from(y.source.encoded, y_at, work));
+            if (!after_x) [[unlikely]]
+                return {detail::cursor::fail(after_x.kind()), false};
+            if (left > after_x.left()) [[unlikely]]
+                return {detail::cursor::fail(error::too_little_data), false};
+            if (!after_y) [[unlikely]]
+                return {detail::cursor::fail(after_y.kind()), false};
+            if (left > after_y.left()) [[unlikely]]
+                return {detail::cursor::fail(error::too_little_data), false};
+            x_at = x.source.encoded.size() - after_x.left();
+            y_at = y.source.encoded.size() - after_y.left();
+        }
+        return {std::move(compared), true};
+    }
+    case major_type::map: {
+        if (h.argument != k.argument)
+            return {std::move(compared), false};
+        detail::canonical_ids ids;
+        auto const [p_rest, p] = ids.intern_value(a.top_level, a.offset, work);
+        if (!p_rest) [[unlikely]]
+            return {detail::cursor::fail(p_rest.kind()), false};
+        auto const [q_rest, q] = ids.intern_value(b.top_level, b.offset, work);
+        if (!q_rest) [[unlikely]]
+            return {detail::cursor::fail(q_rest.kind()), false};
+        return {std::move(compared), !ids.unequal() && p.first == q.first};
+    }
+    case major_type::tag:
+        if (h.argument != k.argument)
+            return {std::move(compared), false};
+        return value_equal(lazy{x.source, x.content_at, {}}, lazy{y.source, y.content_at, {}}, work);
+    default:
+        return {std::move(compared), h.info == k.info && h.argument == k.argument};
+    }
 }
 
 inline std::expected<bool, error> path::value_less(lazy const &a, lazy const &b)
 {
-    auto const comparison = comparables_of(a, b);
-    if (!comparison) [[unlikely]]
-        return std::unexpected(comparison.error());
-    auto const &[x, y, h, k] = *comparison;
+    return detail::read_with_new_budget(
+        a.top_level.encoded, [&a, &b](detail::cursor, detail::budget &work) -> std::expected<bool, error> {
+            auto const [compared, comparison] = comparables_of(a, b, work);
+            if (!compared) [[unlikely]]
+                return std::unexpected(compared.kind());
+            auto const &[x, y, h, k] = comparison;
             if (is_number(h) && is_number(k))
                 return compare_numbers(number_of(h), number_of(k)) < 0;
             if (h.major != major_type::text_string || k.major != major_type::text_string)
                 return false;
-            detail::heads::decoder d = x.d;
-            detail::heads::decoder e = y.d;
-            auto const s = d.decode_string(h.argument);
-            if (!s) [[unlikely]]
-                return std::unexpected(s.error());
-            auto const t = e.decode_string(k.argument);
-            if (!t) [[unlikely]]
-                return std::unexpected(t.error());
-            return std::ranges::lexicographical_compare(
-                *s, *t, {}, [](char const c) { return static_cast<unsigned char>(c); },
-                [](char const c) { return static_cast<unsigned char>(c); });
+            auto const [s_rest, s] = lazy::read_from(x.source.encoded, x.content_at, work).take(h.argument);
+            if (!s_rest) [[unlikely]]
+                return std::unexpected(s_rest.kind());
+            auto const [t_rest, t] = lazy::read_from(y.source.encoded, y.content_at, work).take(k.argument);
+            if (!t_rest) [[unlikely]]
+                return std::unexpected(t_rest.kind());
+            return s < t;
+        });
 }
 
 inline std::expected<path::comparable, error> path::length_of(comparable const &argument)
@@ -1707,21 +1730,24 @@ inline std::expected<path::comparable, error> path::length_of(comparable const &
     lazy const *const node = std::get_if<lazy>(&argument);
     if (node == nullptr)
         return std::monostate{};
-    auto const found = resolved_of(*node);
-    if (!found) [[unlikely]]
-        return std::unexpected(found.error());
-    if (found->h.major == major_type::array || found->h.major == major_type::map)
-        return std::uint64_t{found->h.argument};
-    if (found->h.major != major_type::text_string)
-        return std::monostate{};
-    detail::heads::decoder d = found->d;
-    auto const s = d.decode_string(found->h.argument);
-    if (!s) [[unlikely]]
-        return std::unexpected(s.error());
-    return static_cast<std::uint64_t>(std::ranges::count_if(
-        *s, [](char const c) {
-            return (static_cast<unsigned char>(c) & rfc3629::following_octet_high_bits) != rfc3629::following_octet;
-        }));
+    return detail::read_with_new_budget(
+        node->top_level.encoded, [node](detail::cursor, detail::budget &work) -> std::expected<comparable, error> {
+            auto const [rest, found] = resolved_of(*node, work);
+            if (!rest) [[unlikely]]
+                return std::unexpected(rest.kind());
+            if (found.h.major == major_type::array || found.h.major == major_type::map)
+                return std::uint64_t{found.h.argument};
+            if (found.h.major != major_type::text_string)
+                return std::monostate{};
+            auto const [after, s] =
+                lazy::read_from(found.source.encoded, found.content_at, work).take(found.h.argument);
+            if (!after) [[unlikely]]
+                return std::unexpected(after.kind());
+            return std::uint64_t{s.count_if([](std::byte const octet) {
+                return (std::to_integer<unsigned char>(octet) & rfc3629::following_octet_high_bits) !=
+                       rfc3629::following_octet;
+            })};
+        });
 }
 
 inline std::expected<path::comparable, error> path::comparable_value(query_view const v,
@@ -1831,7 +1857,7 @@ inline std::expected<void, error> path::collected_nodes::apply_selector(query_vi
         auto const child =
             s.kind == selector::kind::index
                 ? select_index(node, s.index)
-                : find_key(node, std::string_view(std::span(v.keys).subspan(s.key_at, s.key_size)));
+                : find_key(node, lazy::substr(v.keys, s.key_at, s.key_size));
         if (child) {
             if (auto const r = append(*child); !r) [[unlikely]]
                 return std::unexpected(r.error());
@@ -1905,7 +1931,7 @@ inline std::expected<lazy, error> path::walk_singular_query(query_view const v, 
         auto const child =
             each.kind == selector::kind::index
                 ? select_index(node, each.index)
-                : find_key(node, std::string_view(std::span(v.keys).subspan(each.key_at, each.key_size)));
+                : find_key(node, lazy::substr(v.keys, each.key_at, each.key_size));
         if (!child) [[unlikely]]
             return std::unexpected(child.error());
         node = *child;
@@ -1968,8 +1994,8 @@ auto path::apply_compiled(Walk const &walk)
 inline lazy path::literal_of(std::string_view const keys, logical_expr const &e)
 {
     return lazy{lazy::top_level_item{std::shared_ptr<void const>{},
-                                     detail::heads::self_described_cbor_content(
-                                         std::string_view(std::span(keys).subspan(e.first, e.second)))},
+                                     detail::dom::decoder::self_described_cbor_content(
+                                         lazy::substr(keys, e.first, e.second))},
                 0,
                 {}};
 }
@@ -1979,27 +2005,30 @@ constexpr bool path::selects_nothing(error const e)
     return e == error::not_indexable || e == error::index_out_of_bounds || e == error::key_not_found;
 }
 
-inline std::expected<lazy::resolved, error> path::resolved_of(lazy const &node)
+inline detail::taken<lazy::resolved> path::resolved_of(lazy const &node, detail::budget &work)
 {
     node.throw_logic_error_if_no_top_level("cbor::lazy: the lazy holds no top-level item");
     if (node.typed_array_tag != 0)
-        return lazy::resolve(node);
-    return lazy::resolve_container(node.top_level, detail::validity::offset{node.offset});
+        return lazy::resolve(node, work);
+    return lazy::resolve_container(node.top_level, node.offset, work);
 }
 
 inline std::expected<std::optional<path::exact_number>, error> path::number_in(lazy const &node)
 {
-    auto const found = resolved_of(node);
-    if (!found) [[unlikely]]
-        return std::unexpected(found.error());
-    auto const folded = integer_of(found->h, found->d);
-    if (!folded) [[unlikely]]
-        return std::unexpected(folded.error());
-    detail::heads::head const &h = folded->first;
-    if (h.major != major_type::unsigned_integer && h.major != major_type::negative_integer &&
-        !detail::heads::is_floating_point(h.major, h.info))
-        return std::nullopt;
-    return number_of(h);
+    return detail::read_with_new_budget(
+        node.top_level.encoded,
+        [&node](detail::cursor, detail::budget &work) -> std::expected<std::optional<exact_number>, error> {
+            auto const [rest, found] = resolved_of(node, work);
+            if (!rest) [[unlikely]]
+                return std::unexpected(rest.kind());
+            auto const [folded, h] = integer_of(found, work);
+            if (!folded) [[unlikely]]
+                return std::unexpected(folded.kind());
+            if (h.major != major_type::unsigned_integer && h.major != major_type::negative_integer &&
+                !detail::heads::is_floating_point(h.major, h.info))
+                return std::nullopt;
+            return number_of(h);
+        });
 }
 
 inline std::expected<bool, error> path::compared(comparison_op const op, comparable const &a, comparable const &b)
@@ -2070,7 +2099,7 @@ template <class F>
 std::expected<bool, error> path::for_each_child(lazy const &node, F const &f)
 {
     node.throw_logic_error_if_no_top_level("cbor::lazy: the lazy holds no top-level item");
-    auto const found = lazy::resolve(node);
+    auto const found = node.resolve_or_error();
     if (!found) [[unlikely]]
         return std::unexpected(found.error());
     lazy const content{found->source, std::to_underlying(found->item_at), {}};
@@ -2104,7 +2133,7 @@ template <class F>
 std::expected<bool, error> path::for_each_sliced(lazy const &node, selector const &s, F const &f)
 {
     node.throw_logic_error_if_no_top_level("cbor::lazy: the lazy holds no top-level item");
-    auto const found = lazy::resolve(node);
+    auto const found = node.resolve_or_error();
     if (!found) [[unlikely]]
         return std::unexpected(found.error());
     if (s.step == 0 || (found->h.major != major_type::array && !detail::heads::is_typed_array(found->h)))
@@ -2171,7 +2200,7 @@ std::expected<lazy, error> path::generated_singular(lazy const &current)
         if constexpr (s.kind == selector::kind::index)
             node = select_index(*node, s.index);
         else
-            node = find_key(*node, std::string_view(std::span(std::get<3>(q)).subspan(s.key_at, s.key_size)));
+            node = find_key(*node, lazy::substr(std::string_view(std::get<3>(q)), s.key_at, s.key_size));
         return node.has_value();
     };
     [[maybe_unused]] bool const walked = [&]<std::size_t... I>(std::index_sequence<I...>) {
@@ -2319,7 +2348,7 @@ std::expected<bool, error> path::generated_selector(lazy const &node, lazy const
             if constexpr (s.kind == selector::kind::index)
                 return select_index(node, s.index);
             else
-                return find_key(node, std::string_view(std::span(std::get<3>(q)).subspan(s.key_at, s.key_size)));
+                return find_key(node, lazy::substr(std::string_view(std::get<3>(q)), s.key_at, s.key_size));
         }();
         if (child)
             return down(*child);

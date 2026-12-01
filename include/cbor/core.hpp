@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <compare>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -146,6 +147,22 @@ public:
         return true;
     }
 
+    template <class Predicate>
+    constexpr std::size_t count_if(Predicate const &holds) const noexcept
+    {
+        return static_cast<std::size_t>(std::count_if(first, last, holds));
+    }
+
+    friend constexpr bool operator==(bytes const a, bytes const b) noexcept
+    {
+        return std::equal(a.first, a.last, b.first, b.last);
+    }
+
+    friend constexpr std::strong_ordering operator<=>(bytes const a, bytes const b) noexcept
+    {
+        return std::lexicographical_compare_three_way(a.first, a.last, b.first, b.last);
+    }
+
 private:
     constexpr bytes(std::byte const *const f, std::byte const *const l) noexcept : first{f}, last{l}
     {
@@ -228,6 +245,11 @@ public:
         if (input.data() == nullptr)
             return {zero_bytes<1>.data(), zero_bytes<1>.data()};
         return {input.data(), input.data() + input.size()};
+    }
+
+    [[nodiscard]] static cursor over(std::string_view const input, budget &work) noexcept
+    {
+        return over(std::as_bytes(std::span(input)), work);
     }
 
     [[nodiscard, gnu::cold]] static constexpr cursor fail(error const kind) noexcept

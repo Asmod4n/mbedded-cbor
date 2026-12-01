@@ -115,56 +115,54 @@ class sequence_reader
                                                     "cbor::sequence_reader: the reader was moved from");
     }
 
-    std::expected<void, error> scan_item(std::string_view const item)
+    detail::cursor scan_item(std::string_view const item, detail::budget &work) noexcept
     {
         for (;;) {
             if (state == phase::string_content) {
-                if (auto const fits = detail::validity::check_bytes_left(phase_end, item.size()); !fits)
-                    [[unlikely]]
-                    return std::unexpected(fits.error());
+                if (phase_end > item.size()) [[unlikely]]
+                    return detail::cursor::fail(error::too_little_data);
                 scanned = static_cast<std::size_t>(phase_end);
                 state = phase::head;
                 if (pending == 0)
-                    return {};
+                    return detail::cursor::over(item, work).skip(scanned);
             }
             if (state == phase::elements) {
-                if (auto const r = detail::validity::check_bytes_left(pending, item.size() - scanned); !r)
-                    [[unlikely]]
-                    return r;
+                if (pending > item.size() - scanned) [[unlikely]]
+                    return detail::cursor::fail(error::too_little_data);
                 state = phase::head;
             }
             if (state == phase::argument)
-                if (auto const fits = detail::validity::check_bytes_left(phase_end, item.size()); !fits)
-                    [[unlikely]]
-                    return std::unexpected(fits.error());
-            detail::heads::decoder<false> d{std::string_view{std::span(item).subspan(scanned)}};
-            auto const h = d.decode_head();
-            if (!h) [[unlikely]] {
-                if (h.error() == error::too_little_data &&
-                    detail::validity::bytes_fit(detail::heads::initial_byte_size, d.encoded.size())) {
-                    auto const initial = static_cast<std::uint8_t>(d.encoded.front());
-                    std::uint8_t const info = detail::heads::additional_information_of(initial);
+                if (phase_end > item.size()) [[unlikely]]
+                    return detail::cursor::fail(error::too_little_data);
+            detail::cursor c = detail::cursor::over(item, work).skip(scanned);
+            detail::fixed<detail::head::initial_byte_size> first;
+            bool const initial_byte_is_there = c.peek(first);
+            auto [rest, h] = detail::read_head(std::move(c));
+            if (!rest) [[unlikely]] {
+                if (rest.kind() == error::too_little_data && initial_byte_is_there) {
+                    detail::head const initial{0, std::to_integer<std::uint8_t>(first.byte<0>())};
                     state = phase::argument;
-                    phase_end = scanned + detail::heads::initial_byte_size + detail::heads::argument_size(info);
+                    phase_end = scanned + detail::heads::initial_byte_size +
+                                detail::heads::argument_size(static_cast<std::uint8_t>(initial.info()));
                 }
-                return std::unexpected(h.error());
+                return std::move(rest);
             }
+            auto const major = static_cast<major_type>(h.major());
             state = phase::head;
-            scanned =
-                std::to_underlying(detail::validity::distance(std::string_view(std::span(item)), d.encoded));
+            scanned = item.size() - rest.left();
             --pending;
             std::uint64_t children = 0;
-            switch (h->major) {
+            switch (major) {
             case major_type::byte_string:
             case major_type::text_string:
-                phase_end = detail::validity::checked_add(std::uint64_t{scanned}, h->argument)
+                phase_end = detail::validity::checked_add(std::uint64_t{scanned}, h.argument)
                                 .value_or(std::numeric_limits<std::uint64_t>::max());
                 state = phase::string_content;
                 continue;
             case major_type::array:
             case major_type::map:
             case major_type::tag:
-                children = detail::validity::count_enclosed_data_items(h->major, h->argument);
+                children = detail::validity::count_enclosed_data_items(major, h.argument);
                 break;
             default:
                 break;
@@ -176,8 +174,8 @@ class sequence_reader
                 continue;
             }
             if (pending == 0)
-                return {};
-            if (h->major == major_type::array || h->major == major_type::map)
+                return std::move(rest);
+            if (major == major_type::array || major == major_type::map)
                 state = phase::elements;
         }
     }
@@ -203,7 +201,7 @@ class sequence_reader
                 item_begin = 0;
             }
         } else if (!detail::validity::bytes_fit(bytes.size(), buffer->capacity() - buffer->size())) {
-            std::string_view const rest{std::span(std::as_const(*buffer)).subspan(item_begin)};
+            std::string_view const rest = lazy::substr(*buffer, item_begin, buffer->size() - item_begin);
             auto block = std::make_shared<std::string>();
             block->reserve(std::max(buffer->capacity(),
                                     detail::validity::checked_mul(rest.size() + bytes.size(), growth_factor)
@@ -345,12 +343,16 @@ private:
             bool const copied = buffer->size() != item_begin;
             std::string_view window;
             if (copied)
-                window = std::string_view{std::span(std::as_const(*buffer)).subspan(item_begin)};
+                window = lazy::substr(*buffer, item_begin, buffer->size() - item_begin);
             else if (piece_first != pieces.size())
-                window = std::string_view{std::span(pieces[piece_first].bytes).subspan(piece_offset)};
-            auto const r = scan_item(window);
-            if (r) {
-                std::string_view const item{std::span(window).first(scanned)};
+                window = lazy::substr(pieces[piece_first].bytes, piece_offset,
+                                      pieces[piece_first].bytes.size() - piece_offset);
+            error const r =
+                detail::read_with_new_budget(window, [this, window](detail::cursor, detail::budget &work) noexcept {
+                    return scan_item(window, work).kind();
+                });
+            if (r == error{}) {
+                std::string_view const item = lazy::substr(window, 0, scanned);
                 std::shared_ptr<void const> owner = copied ? buffer : pieces[piece_first].owner;
                 if (copied) {
                     item_begin += scanned;
@@ -360,11 +362,11 @@ private:
                         piece_drop();
                 }
                 reset_item_state();
-                return lazy::view_or_error(std::move(owner), item);
+                return lazy::view_top_level_item(std::move(owner), item);
             }
-            if (r.error() != error::too_little_data) [[unlikely]] {
-                failure_keep(r.error());
-                return std::unexpected(r.error());
+            if (r != error::too_little_data) [[unlikely]] {
+                failure_keep(r);
+                return std::unexpected(r);
             }
             if (!copied) {
                 if (pieces.size() - piece_first <= 1)
@@ -375,10 +377,11 @@ private:
             }
             if (piece_first == pieces.size())
                 return std::unexpected(error::too_little_data);
-            std::string_view const source{std::span(pieces[piece_first].bytes).subspan(piece_offset)};
+            std::string_view const source = lazy::substr(pieces[piece_first].bytes, piece_offset,
+                                                         pieces[piece_first].bytes.size() - piece_offset);
             std::size_t const n = static_cast<std::size_t>(
                 std::min<std::uint64_t>(bytes_missing(window.size()), source.size()));
-            append_bytes(std::string_view{std::span(source).first(n)});
+            append_bytes(lazy::substr(source, 0, n));
             piece_offset += n;
             if (piece_offset == pieces[piece_first].bytes.size())
                 piece_drop();
