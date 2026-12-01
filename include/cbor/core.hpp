@@ -78,6 +78,18 @@ public:
         return std::endian::native == std::endian::little ? std::byteswap(value) : value;
     }
 
+    template <class V>
+        requires std::is_arithmetic_v<V> || std::same_as<V, std::byte>
+    constexpr V little_endian() const noexcept
+    {
+        static_assert(sizeof(V) == N, "The value has the size of the block.");
+        std::array<std::byte, N> wire{};
+        std::copy_n(first_byte, N, wire.begin());
+        if (std::endian::native != std::endian::little)
+            std::ranges::reverse(wire);
+        return std::bit_cast<V>(wire);
+    }
+
 private:
     constexpr explicit fixed(std::byte const *const first) noexcept : first_byte{first}
     {
@@ -118,13 +130,15 @@ private:
 };
 
 template <class Read>
-[[nodiscard]] constexpr auto read_with_new_budget(std::string_view input, Read const &read) noexcept;
+[[nodiscard]] constexpr auto read_with_new_budget(std::string_view input, Read const &read) noexcept(
+    noexcept(read(std::declval<cursor>(), std::declval<budget &>())));
 
 class budget
 {
 public:
     static constexpr std::size_t unlimited_work = std::numeric_limits<std::size_t>::max();
     static constexpr std::size_t work_factor = unlimited_work;
+    static constexpr std::uint32_t nesting_depth = 1024;
 
     [[nodiscard]] constexpr bool spend(std::uint64_t const bytes_read) noexcept
     {
@@ -134,6 +148,19 @@ public:
             return false;
         work_left -= bytes_read;
         return true;
+    }
+
+    [[nodiscard]] constexpr bool descend() noexcept
+    {
+        if (depth_left == 0) [[unlikely]]
+            return false;
+        --depth_left;
+        return true;
+    }
+
+    constexpr void ascend() noexcept
+    {
+        ++depth_left;
     }
 
 private:
@@ -148,9 +175,11 @@ private:
     }
 
     std::uint64_t work_left;
+    std::uint32_t depth_left = nesting_depth;
 
     template <class Read>
-    friend constexpr auto read_with_new_budget(std::string_view input, Read const &read) noexcept;
+    friend constexpr auto read_with_new_budget(std::string_view input, Read const &read) noexcept(
+        noexcept(read(std::declval<cursor>(), std::declval<budget &>())));
 };
 
 template <class T>
@@ -214,6 +243,17 @@ public:
         return {at + static_cast<std::size_t>(n), end};
     }
 
+    [[nodiscard]] constexpr taken<cursor> enter(std::uint64_t n) && noexcept;
+
+    [[nodiscard]] constexpr cursor again(std::uint64_t const n, budget &work) const noexcept
+    {
+        if (left() < n) [[unlikely]]
+            return after_too_little_data(at, end);
+        if (!work.spend(n)) [[unlikely]]
+            return fail(error::too_little_data);
+        return {at, at + static_cast<std::size_t>(n)};
+    }
+
 private:
     constexpr cursor(std::byte const *const a, std::byte const *const e) noexcept : at{a}, end{e}
     {
@@ -250,11 +290,17 @@ constexpr taken<bytes> cursor::take(std::uint64_t const n) && noexcept
     return {cursor{at + static_cast<std::size_t>(n), end}, bytes{at, at + static_cast<std::size_t>(n)}};
 }
 
-template <class Read>
-constexpr auto read_with_new_budget(std::string_view const input, Read const &read) noexcept
+constexpr taken<cursor> cursor::enter(std::uint64_t const n) && noexcept
 {
-    static_assert(noexcept(read(std::declval<cursor>(), std::declval<budget &>())),
-                  "A read of bytes throws nothing.");
+    if (left() < n) [[unlikely]]
+        return {after_too_little_data(at, end), after_too_little_data(at, end)};
+    return {cursor{at + static_cast<std::size_t>(n), end}, cursor{at, at + static_cast<std::size_t>(n)}};
+}
+
+template <class Read>
+constexpr auto read_with_new_budget(std::string_view const input, Read const &read) noexcept(
+    noexcept(read(std::declval<cursor>(), std::declval<budget &>())))
+{
     budget work{input.size()};
     if consteval {
         std::vector<std::byte> copy(input.size() + zero_bytes<1>.size());

@@ -48,6 +48,13 @@ class well_formedness
 {
     [[nodiscard, gnu::always_inline]] static constexpr cursor skip_item(cursor c) noexcept
     {
+        return skip_item(std::move(c), [](std::uint64_t) noexcept {});
+    }
+
+    template <class SeeTag>
+    [[nodiscard, gnu::always_inline]] static constexpr cursor skip_item(cursor c, SeeTag const &see_tag) noexcept(
+        noexcept(see_tag(std::uint64_t{})))
+    {
         pending open;
         for (;;) {
             auto [rest, h] = read_head(std::move(c));
@@ -73,6 +80,7 @@ class well_formedness
             } else if (major == major_type::tag) {
                 if (!open.add(1, rest)) [[unlikely]]
                     return cursor::fail(error::too_little_data);
+                see_tag(h.argument);
                 c = std::move(rest);
             } else {
                 c = std::move(rest);
@@ -100,6 +108,9 @@ class well_formedness
     friend class cbor::sequence;
 
     friend struct cbor::lazy;
+
+    template <bool Reflected>
+    friend class basic_generic;
 };
 
 }

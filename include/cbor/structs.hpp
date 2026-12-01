@@ -385,8 +385,12 @@ class basic_generic
         bool in_place;
     };
 
+    struct decoder {
+        budget &work;
+    };
+
     template <class Objects>
-    struct object_decoder : detail::heads::decoder<true> {
+    struct object_decoder : decoder {
         Objects &objects;
     };
 
@@ -680,336 +684,383 @@ class basic_generic
             return h.major == major_type::map;
     }
 
+    [[nodiscard, gnu::always_inline]] static taken<detail::heads::head> decode_head(cursor c) noexcept
+    {
+        auto [rest, h] = read_head(std::move(c));
+        if (!rest) [[unlikely]]
+            return {std::move(rest), detail::heads::head{}};
+        auto const major = static_cast<major_type>(h.major());
+        if (error const exceeded = detail::validity::check_argument<true>(major, h.argument).error_or(error{});
+            exceeded != error{}) [[unlikely]]
+            return {cursor::fail(exceeded), detail::heads::head{}};
+        return {std::move(rest), detail::heads::head{major, static_cast<std::uint8_t>(h.info()), h.argument}};
+    }
+
+    [[nodiscard, gnu::always_inline]] static taken<detail::heads::head>
+    decode_head_through_self_described_cbor(cursor c) noexcept
+    {
+        taken<detail::heads::head> read = decode_head(std::move(c));
+        while (read.rest && read.value.major == major_type::tag &&
+               detail::validity::is_self_described_cbor_tag(read.value.argument)) [[unlikely]]
+            read = decode_head(std::move(read.rest));
+        return read;
+    }
+
+    [[nodiscard]] static taken<std::string_view> decode_bignum_content(cursor c, std::uint64_t const tag) noexcept
+    {
+        auto [content, b] = decode_head(std::move(c));
+        if (!content) [[unlikely]]
+            return {std::move(content), std::string_view{}};
+        if (error const refused = detail::validity::check_tag_content(tag, b.major).error_or(error{});
+            refused != error{}) [[unlikely]]
+            return {cursor::fail(refused), std::string_view{}};
+        auto [rest, digits] = std::move(content).take(b.argument);
+        return {std::move(rest), digits.text()};
+    }
+
+    template <class U>
+        requires detail::integer<U> || std::same_as<U, float> || std::same_as<U, double>
+    [[nodiscard, gnu::always_inline]] static cursor decode_value(cursor c, detail::heads::head const &h,
+                                                                U &out) noexcept
+    {
+        std::expected<U, error> value = std::unexpected(error::incorrect_type);
+        if (detail::heads::is_bignum(h.major, h.argument)) [[unlikely]] {
+            auto [rest, digits] = decode_bignum_content(std::move(c), h.argument);
+            if (!rest) [[unlikely]]
+                return std::move(rest);
+            c = std::move(rest);
+            auto const integer = detail::heads::convert_bignum_to_integer(h.argument, std::span(digits));
+            if (!integer) [[unlikely]]
+                return cursor::fail(error::number_out_of_range);
+            value = detail::heads::decoder<true>::integer_value<U>(integer->major == major_type::negative_integer,
+                                                                   integer->argument);
+        } else if (h.major == major_type::unsigned_integer || h.major == major_type::negative_integer) {
+            value = detail::heads::decoder<true>::integer_value<U>(h.major == major_type::negative_integer,
+                                                                   h.argument);
+        } else if constexpr (std::floating_point<U>) {
+            if (!detail::heads::is_floating_point(h.major, h.info)) [[unlikely]]
+                return cursor::fail(error::incorrect_type);
+            if constexpr (std::same_as<U, float>)
+                if (!detail::ieee754::float_holds(h.info, h.argument)) [[unlikely]]
+                    return cursor::fail(error::number_out_of_range);
+            value = detail::ieee754::decode_float<U>(h.info, h.argument);
+        }
+        if (!value) [[unlikely]]
+            return cursor::fail(value.error());
+        out = *value;
+        return c;
+    }
+
 #ifdef CBOR_HAS_INT128
     template <class U>
-    static std::expected<void, error> read_wide_integer(detail::heads::decoder<true> &d, detail::heads::head const &h,
-                                                        U &out)
+    [[nodiscard]] static cursor read_wide_integer(cursor c, detail::heads::head const &h, U &out) noexcept
     {
         bool negative = h.major == major_type::negative_integer;
         uint128 magnitude = h.argument;
         if (h.major == major_type::tag) {
             if (h.argument != std::to_underlying(rfc8949::tag_number::unsigned_bignum) &&
                 h.argument != std::to_underlying(rfc8949::tag_number::negative_bignum)) [[unlikely]]
-                return std::unexpected(error::incorrect_type);
+                return cursor::fail(error::incorrect_type);
             negative = h.argument == std::to_underlying(rfc8949::tag_number::negative_bignum);
-            auto const b = d.decode_head();
-            if (!b) [[unlikely]]
-                return std::unexpected(b.error());
-            if (error const c = detail::validity::check_tag_content(h.argument, b->major).error_or(error{});
-                c != error{}) [[unlikely]]
-                return std::unexpected(c);
-            auto const bytes = d.decode_string(b->argument);
-            if (!bytes) [[unlikely]]
-                return std::unexpected(bytes.error());
-            std::span<char const> const digits = detail::heads::magnitude_without_leading_zeros(std::span(*bytes));
-            if (error const c =
+            auto [rest, bytes_of_magnitude] = decode_bignum_content(std::move(c), h.argument);
+            if (!rest) [[unlikely]]
+                return std::move(rest);
+            c = std::move(rest);
+            std::span<char const> const digits =
+                detail::heads::magnitude_without_leading_zeros(std::span(bytes_of_magnitude));
+            if (error const refused =
                     detail::validity::check_magnitude_size(digits.size(), sizeof(uint128)).error_or(error{});
-                c != error{}) [[unlikely]]
-                return std::unexpected(c);
+                refused != error{}) [[unlikely]]
+                return cursor::fail(refused);
             magnitude = detail::heads::magnitude_value<uint128>(digits);
         } else if (h.major != major_type::unsigned_integer && !negative) [[unlikely]] {
-            return std::unexpected(error::incorrect_type);
+            return cursor::fail(error::incorrect_type);
         }
-        if (error const c = detail::validity::check_number_range<U>(negative, magnitude).error_or(error{});
-            c != error{}) [[unlikely]]
-            return std::unexpected(c);
+        if (error const refused = detail::validity::check_number_range<U>(negative, magnitude).error_or(error{});
+            refused != error{}) [[unlikely]]
+            return cursor::fail(refused);
         U const value = static_cast<U>(magnitude);
         out = negative ? static_cast<U>(~value) : value;
-        return {};
+        return c;
     }
 #endif
 
-    CBOR_ALWAYS_INLINE static std::expected<detail::heads::head, error>
-    decode_head_through_self_described_cbor(detail::heads::decoder<true> &d)
-    {
-        auto h = d.decode_head();
-        while (h && h->major == major_type::tag && detail::validity::is_self_described_cbor_tag(h->argument))
-            [[unlikely]]
-            h = d.decode_head();
-        return h;
-    }
-
-    template <class U, std::size_t I = 0, class D>
-    static std::expected<void, error> read_variant(D &d, detail::heads::head const &h, U &out)
+    template <class U, std::size_t I = 0, class X>
+    [[nodiscard]] static cursor read_variant(cursor c, X &x, detail::heads::head const &h, U &out)
     {
         if constexpr (I == std::variant_size_v<U>) {
-            return std::unexpected(error::incorrect_type);
+            return cursor::fail(error::incorrect_type);
         } else {
             using A = std::variant_alternative_t<I, U>;
             if constexpr ((detail::integer<A> && !detail::reflection::is_wide_integer<A>) ||
                           std::same_as<A, float> || std::same_as<A, double>) {
                 if (detail::heads::is_bignum(h.major, h.argument)) {
-                    std::string_view const before = d.encoded;
-                    auto const value = d.template decode_value<A>(h);
-                    if (value) {
-                        out.template emplace<I>(*value);
-                        return {};
+                    A value{};
+                    cursor after = decode_value(c.again(c.left(), x.work), h, value);
+                    if (after) {
+                        out.template emplace<I>(value);
+                        return after;
                     }
-                    if (value.error() != error::number_out_of_range) [[unlikely]]
-                        return std::unexpected(value.error());
-                    d.encoded = before;
-                    return read_variant<U, I + 1>(d, h, out);
+                    if (after.kind() != error::number_out_of_range) [[unlikely]]
+                        return after;
+                    return read_variant<U, I + 1>(std::move(c), x, h, out);
                 }
             }
             if (head_accepted<A>(h))
-                return read_generic_value(d, h, out.template emplace<I>());
-            return read_variant<U, I + 1>(d, h, out);
+                return read_generic_value(std::move(c), x, h, out.template emplace<I>());
+            return read_variant<U, I + 1>(std::move(c), x, h, out);
         }
     }
 
-    template <class D, class U>
-    static std::expected<void, error> read_generic(D &d, U &out)
+    template <class X, class U>
+    [[nodiscard]] static cursor read_generic(cursor c, X &x, U &out)
     {
-        auto const h = d.decode_head();
-        if (!h) [[unlikely]]
-            return std::unexpected(h.error());
-        if (h->major == major_type::tag) [[unlikely]] {
-            if (detail::validity::is_self_described_cbor_tag(h->argument))
-                return read_generic(d, out);
-            if constexpr (reads_shared_values<D>) {
-                if (h->argument == std::to_underlying(rfc8949::tag_number::shareable))
-                    return read_shareable(d, out);
-                if (h->argument == std::to_underlying(rfc8949::tag_number::sharedref))
-                    return read_sharedref(d, out);
+        auto [rest, h] = decode_head_through_self_described_cbor(std::move(c));
+        if (!rest) [[unlikely]]
+            return std::move(rest);
+        if (h.major == major_type::tag) [[unlikely]] {
+            if constexpr (reads_shared_values<X>) {
+                if (h.argument == std::to_underlying(rfc8949::tag_number::shareable))
+                    return read_shareable(std::move(rest), x, out);
+                if (h.argument == std::to_underlying(rfc8949::tag_number::sharedref))
+                    return read_sharedref(std::move(rest), x, out);
             }
-            if (detail::validity::tag_refused_by_value_types(h->argument))
-                return std::unexpected(error::invalid_tag);
+            if (detail::validity::tag_refused_by_value_types(h.argument))
+                return cursor::fail(error::invalid_tag);
         }
-        return read_generic_value(d, *h, out);
+        return read_generic_value(std::move(rest), x, h, out);
     }
 
-    template <class D, class F>
-    static std::expected<void, error> read_in_place(D &d, bool const in_place, F const &read)
+    template <class X, class F>
+    [[nodiscard]] static cursor read_in_place(X &x, bool const in_place, F const &read)
     {
-        if constexpr (reads_shared_values<D>) {
-            bool const outer = std::exchange(d.objects.in_place, in_place);
-            auto const r = read();
-            d.objects.in_place = outer;
-            return r;
+        if constexpr (reads_shared_values<X>) {
+            bool const outer = std::exchange(x.objects.in_place, in_place);
+            cursor after = read();
+            x.objects.in_place = outer;
+            return after;
         } else {
             return read();
         }
     }
 
-    template <class D, class U, class F>
-    static std::expected<void, error> read_target(D &d, U &out, F const &read)
+    template <class X, class U, class F>
+    [[nodiscard]] static cursor read_target(cursor c, X &x, U &out, F const &read)
     {
         using V = pointee_t<U>;
         detail::pfr::check_default_constructible<V>();
         if constexpr (std::is_pointer_v<U>) {
             auto const target = std::make_shared<V>();
-            d.objects.kept.push_back(target);
+            x.objects.kept.push_back(target);
             out = target.get();
-            return read_in_place(d, true, [&] { return read(*target); });
+            return read_in_place(x, true, [&] { return read(std::move(c), *target); });
         } else if constexpr (is_shared_ptr<U>) {
             auto target = std::make_shared<V>();
-            auto const r = read_in_place(d, true, [&] { return read(*target); });
+            cursor after = read_in_place(x, true, [&] { return read(std::move(c), *target); });
             out = std::move(target);
-            return r;
+            return after;
         } else {
             static_assert(std::same_as<U, std::unique_ptr<typename U::element_type>>,
                           "cbor::structs reads a std::unique_ptr only with std::default_delete.");
             auto target = std::make_unique<V>();
-            auto const r = read_in_place(d, true, [&] { return read(*target); });
+            cursor after = read_in_place(x, true, [&] { return read(std::move(c), *target); });
             out = std::move(target);
-            return r;
+            return after;
         }
     }
 
-    template <class D, class U>
-    static std::expected<void, error> read_shareable(D &d, U &out)
+    template <class X, class U>
+    [[nodiscard]] static cursor read_shareable(cursor c, X &x, U &out)
     {
         if constexpr (is_object_pointer<U>) {
-            return read_target(d, out, [&](pointee_t<U> &target) { return read_shareable(d, target); });
+            return read_target(std::move(c), x, out, [&x](cursor content, pointee_t<U> &target) {
+                return read_shareable(std::move(content), x, target);
+            });
         } else {
-            std::size_t const index = d.objects.marks.size();
-            d.objects.marks.push_back(
-                {d.objects.in_place ? static_cast<void *>(std::addressof(out)) : nullptr, &class_id<U>, false});
-            auto const r = read_generic(d, out);
-            d.objects.marks[index].complete = true;
-            return r;
+            std::size_t const index = x.objects.marks.size();
+            x.objects.marks.push_back(
+                {x.objects.in_place ? static_cast<void *>(std::addressof(out)) : nullptr, &class_id<U>, false});
+            cursor after = read_generic(std::move(c), x, out);
+            x.objects.marks[index].complete = true;
+            return after;
         }
     }
 
-    template <class D, class U>
-    static std::expected<void, error> read_sharedref(D &d, U &out)
+    template <class X, class U>
+    [[nodiscard]] static cursor read_sharedref(cursor c, X &x, U &out)
     {
         if constexpr (!is_object_pointer<U>) {
-            return std::unexpected(error::incorrect_type);
+            return cursor::fail(error::incorrect_type);
         } else {
-            auto const h = d.decode_head();
-            if (!h) [[unlikely]]
-                return std::unexpected(h.error());
-            if (auto const c =
-                    detail::validity::check_tag_content(std::to_underlying(rfc8949::tag_number::sharedref), h->major);
-                !c) [[unlikely]]
-                return std::unexpected(c.error());
-            auto const index = detail::value_sharing::check_sharedref_index(h->argument, d.objects.marks.size());
+            auto [rest, h] = decode_head(std::move(c));
+            if (!rest) [[unlikely]]
+                return std::move(rest);
+            if (error const refused =
+                    detail::validity::check_tag_content(std::to_underlying(rfc8949::tag_number::sharedref), h.major)
+                        .error_or(error{});
+                refused != error{}) [[unlikely]]
+                return cursor::fail(refused);
+            auto const index = detail::value_sharing::check_sharedref_index(h.argument, x.objects.marks.size());
             if (!index) [[unlikely]]
-                return std::unexpected(index.error());
-            mark const &named = d.objects.marks[std::to_underlying(*index)];
+                return cursor::fail(index.error());
+            mark const &named = x.objects.marks[std::to_underlying(*index)];
             if ((is_smart_pointer<U> && !is_shared_ptr<U>) || named.object == nullptr ||
                 named.type != &class_id<pointee_t<U>>) [[unlikely]]
-                return std::unexpected(error::incorrect_type);
+                return cursor::fail(error::incorrect_type);
             if (named.complete) [[unlikely]]
-                return std::unexpected(error::sharedref_not_cyclic);
+                return cursor::fail(error::sharedref_not_cyclic);
             if constexpr (is_smart_pointer<U>) {
-                return std::unexpected(error::cyclic_data_structure);
+                return cursor::fail(error::cyclic_data_structure);
             } else {
                 out = static_cast<pointee_t<U> *>(named.object);
-                return {};
+                return std::move(rest);
             }
         }
     }
 
-    template <class D>
-    static std::expected<void, error> skip_value(D &d)
+    template <class X>
+    [[nodiscard]] static cursor skip_value(cursor c, X &x)
     {
-        std::string_view const before = d.encoded;
-        if (auto const s = detail::heads::skip_item(d); !s) [[unlikely]]
-            return s;
-        if constexpr (reads_shared_values<D>) {
-            detail::heads::decoder<true> skipped{before.substr(0, before.size() - d.encoded.size())};
-            while (!skipped.encoded.empty()) {
-                auto const h = skipped.decode_head();
-                if (!h) [[unlikely]]
-                    return std::unexpected(h.error());
-                if (h->major == major_type::byte_string || h->major == major_type::text_string) {
-                    if (auto const t = skipped.decode_string(h->argument); !t) [[unlikely]]
-                        return std::unexpected(t.error());
-                } else if (h->major == major_type::tag &&
-                           h->argument == std::to_underlying(rfc8949::tag_number::shareable)) {
-                    d.objects.marks.push_back({nullptr, nullptr, true});
-                }
+        return well_formedness::skip_item(std::move(c), [&x](std::uint64_t const tag) {
+            if constexpr (reads_shared_values<X>) {
+                if (tag == std::to_underlying(rfc8949::tag_number::shareable))
+                    x.objects.marks.push_back({nullptr, nullptr, true});
+            } else {
+                static_cast<void>(x);
+                static_cast<void>(tag);
             }
-        }
-        return {};
+        });
     }
 
-    template <class D, class U>
-    static std::expected<void, error> read_generic_value(D &d, detail::heads::head const &h, U &out)
+    template <class X, class U>
+    [[nodiscard]] static cursor read_generic_value(cursor c, X &x, detail::heads::head const &h, U &out)
     {
         static_assert(!has_describe_value<U>, "cbor::structs reads no type whose description holds a value.");
-        if (auto const r = detail::validity::check_recursion_limit(); !r) [[unlikely]]
-            return std::unexpected(r.error());
+        if (!detail::validity::check_recursion_limit()) [[unlikely]]
+            return cursor::fail(error::nesting_depth_exceeded);
         if constexpr (std::same_as<U, bool>) {
             if (!detail::heads::is_boolean(h)) [[unlikely]]
-                return std::unexpected(error::incorrect_type);
+                return cursor::fail(error::incorrect_type);
             out = h.info == std::to_underlying(simple_value::true_value);
-            return {};
+            return c;
         } else if constexpr (std::same_as<U, simple_value>) {
             if (!head_accepted<U>(h)) [[unlikely]]
-                return std::unexpected(error::incorrect_type);
+                return cursor::fail(error::incorrect_type);
             out = static_cast<simple_value>(h.argument);
-            return {};
+            return c;
         } else if constexpr (detail::reflection::is_wide_integer<U>) {
-            return read_wide_integer(d, h, out);
+            return read_wide_integer(std::move(c), h, out);
         } else if constexpr (detail::is_std_variant<U>) {
-            return read_variant(d, h, out);
+            return read_variant(std::move(c), x, h, out);
         } else if constexpr (std::is_enum_v<U>) {
             static_assert(detail::reflection::has_fixed_underlying_type<U>,
                           "cbor::structs reads an enum only with a fixed underlying type, because every value of that type is a value of the enum.");
-            return read_integer<std::underlying_type_t<U>>(h, out);
+            if (error const refused = read_integer<std::underlying_type_t<U>>(h, out).error_or(error{});
+                refused != error{}) [[unlikely]]
+                return cursor::fail(refused);
+            return c;
         } else if constexpr (std::is_integral_v<U> || std::is_floating_point_v<U>) {
             static_assert(std::is_integral_v<U> || std::same_as<U, float> || std::same_as<U, double>,
                           "cbor::structs reads and writes float and double only.");
-            auto const value = d.template decode_value<U>(h);
-            if (!value) [[unlikely]]
-                return std::unexpected(value.error());
-            out = *value;
-            return {};
+            return decode_value(std::move(c), h, out);
         } else if constexpr (std::same_as<U, std::nullptr_t>) {
             if (!detail::heads::is_null(h)) [[unlikely]]
-                return std::unexpected(error::incorrect_type);
-            return {};
+                return cursor::fail(error::incorrect_type);
+            return c;
         } else if constexpr (is_char_pointer<U>) {
             static_assert(false, "cbor::structs does not read into a char pointer: a std::string member holds a "
                                  "copy of the text, and a std::string_view member views it.");
-            return {};
+            return c;
         } else if constexpr (is_char_array<U>) {
             if (h.major != major_type::text_string) [[unlikely]]
-                return std::unexpected(error::incorrect_type);
-            if (auto const r =
-                    detail::validity::check_limit(h.argument, std::extent_v<U>, error::string_length_exceeded);
-                !r) [[unlikely]]
-                return r;
-            auto const text = d.decode_string(h.argument);
-            if (!text) [[unlikely]]
-                return std::unexpected(text.error());
-            std::ranges::fill(std::ranges::copy(*text, std::ranges::begin(out)).out, std::ranges::end(out),
+                return cursor::fail(error::incorrect_type);
+            if (error const refused =
+                    detail::validity::check_limit(h.argument, std::extent_v<U>, error::string_length_exceeded)
+                        .error_or(error{});
+                refused != error{}) [[unlikely]]
+                return cursor::fail(refused);
+            auto [rest, text] = std::move(c).take(h.argument);
+            if (!rest) [[unlikely]]
+                return std::move(rest);
+            std::ranges::fill(std::ranges::copy(text.text(), std::ranges::begin(out)).out, std::ranges::end(out),
                               '\0');
-            return {};
+            return std::move(rest);
         } else if constexpr (is_object_pointer<U>) {
             if (detail::heads::is_null(h)) {
                 out = nullptr;
-                return {};
+                return c;
             }
-            return read_target(d, out, [&](pointee_t<U> &target) { return read_generic_value(d, h, target); });
+            return read_target(std::move(c), x, out, [&x, &h](cursor content, pointee_t<U> &target) {
+                return read_generic_value(std::move(content), x, h, target);
+            });
         } else if constexpr (is_basic_string<U> || std::same_as<U, std::string_view>) {
             if (h.major != major_type::text_string) [[unlikely]]
-                return std::unexpected(error::incorrect_type);
-            auto const text = d.decode_string(h.argument);
-            if (!text) [[unlikely]]
-                return std::unexpected(text.error());
+                return cursor::fail(error::incorrect_type);
+            auto [rest, text] = std::move(c).take(h.argument);
+            if (!rest) [[unlikely]]
+                return std::move(rest);
             if constexpr (is_basic_string<U>)
-                out.assign(*text);
+                out.assign(text.text());
             else
-                out = *text;
-            return {};
+                out = text.text();
+            return std::move(rest);
         } else if constexpr (std::same_as<U, std::span<std::byte const>>) {
             if (h.major != major_type::byte_string) [[unlikely]]
-                return std::unexpected(error::incorrect_type);
-            auto const bytes = d.decode_string(h.argument);
-            if (!bytes) [[unlikely]]
-                return std::unexpected(bytes.error());
-            out = std::as_bytes(std::span(*bytes));
-            return {};
+                return cursor::fail(error::incorrect_type);
+            auto [rest, string] = std::move(c).take(h.argument);
+            if (!rest) [[unlikely]]
+                return std::move(rest);
+            out = std::as_bytes(std::span(string.text()));
+            return std::move(rest);
         } else if constexpr (reads_typed_array<U>) {
             if (h.major == major_type::tag) {
                 if (!standard_tag_accepted<U>(h.argument)) [[unlikely]]
-                    return std::unexpected(error::incorrect_type);
-                return read_tag_content(d, out, h);
+                    return cursor::fail(error::incorrect_type);
+                return read_tag_content(std::move(c), x, out, h);
             }
             if constexpr (reads_byte_string<U>) {
                 if (h.major == major_type::byte_string) {
-                    auto const bytes = d.decode_string(h.argument);
-                    if (!bytes) [[unlikely]]
-                        return std::unexpected(bytes.error());
-                    return read_typed_array_elements(std::span<char const>(*bytes), out);
+                    auto [rest, elements] = std::move(c).enter(h.argument);
+                    if (!rest) [[unlikely]]
+                        return std::move(rest);
+                    if (cursor read = read_typed_array_elements(std::move(elements), out); !read) [[unlikely]]
+                        return read;
+                    return std::move(rest);
                 }
             }
             if constexpr (is_std_array<U>)
-                return read_tuple(d, h, out);
+                return read_tuple(std::move(c), x, h, out);
             else
-                return read_sequence(d, h, out);
+                return read_sequence(std::move(c), x, h, out);
         } else if constexpr (is_tagged_standard_type<U>) {
             if (!head_accepted<U>(h)) [[unlikely]]
-                return std::unexpected(error::incorrect_type);
-            return read_tag_content(d, out, h);
+                return cursor::fail(error::incorrect_type);
+            return read_tag_content(std::move(c), x, out, h);
         } else if constexpr (detail::reflection::is_optional<U>) {
             if (detail::heads::is_null(h)) {
                 out.reset();
-                return {};
+                return c;
             }
-            return read_generic_value(d, h, out.emplace());
+            return read_generic_value(std::move(c), x, h, out.emplace());
         } else if constexpr (is_tagged_item<U>) {
             if (h.major != major_type::tag || h.argument != U::number) [[unlikely]]
-                return std::unexpected(error::incorrect_type);
-            return read_generic(d, out.content);
+                return cursor::fail(error::incorrect_type);
+            return read_generic(std::move(c), x, out.content);
         } else if constexpr (is_std_tuple<U> || is_std_array<U>) {
-            return read_tuple(d, h, out);
+            return read_tuple(std::move(c), x, h, out);
         } else if constexpr (is_multimap<U>) {
             if (h.major != major_type::map) [[unlikely]]
-                return std::unexpected(error::incorrect_type);
-            if (auto const r =
-                    detail::validity::check_pending_items(h.major, h.info, h.argument, d.encoded.size());
-                !r) [[unlikely]]
-                return r;
+                return cursor::fail(error::incorrect_type);
+            if (error const refused =
+                    detail::validity::check_pending_items(h.major, h.info, h.argument, c.left()).error_or(error{});
+                refused != error{}) [[unlikely]]
+                return cursor::fail(refused);
             out.clear();
             for (std::uint64_t i = 0; i < h.argument; ++i) {
                 auto key = detail::pfr::make_element<typename U::key_type>(out);
-                if (auto const r = read_in_place(d, false, [&] { return read_generic(d, key); }); !r) [[unlikely]]
-                    return r;
+                c = read_in_place(x, false, [&] { return read_generic(std::move(c), x, key); });
+                if (!c) [[unlikely]]
+                    return c;
                 auto at = [&] {
                     if constexpr (requires { out.lower_bound(key); })
                         return out.lower_bound(key);
@@ -1017,82 +1068,88 @@ class basic_generic
                         return out.end();
                 }();
                 if constexpr (requires { out.lower_bound(key); })
-                    if (auto const r = detail::validity::check_key_unique(at != out.end() &&
-                                                                          !out.key_comp()(key, at->first));
-                        !r) [[unlikely]]
-                        return r;
-                auto const values = decode_head_through_self_described_cbor(d);
-                if (!values) [[unlikely]]
-                    return std::unexpected(values.error());
-                if (values->major != major_type::array || values->argument == 0) [[unlikely]]
-                    return std::unexpected(error::incorrect_type);
-                if (auto const r = detail::validity::check_pending_items(values->major, values->info,
-                                                                         values->argument, d.encoded.size());
-                    !r) [[unlikely]]
-                    return r;
-                for (std::uint64_t k = 0; k < values->argument; ++k) {
+                    if (error const refused =
+                            detail::validity::check_key_unique(at != out.end() && !out.key_comp()(key, at->first))
+                                .error_or(error{});
+                        refused != error{}) [[unlikely]]
+                        return cursor::fail(refused);
+                auto [rest, values] = decode_head_through_self_described_cbor(std::move(c));
+                if (!rest) [[unlikely]]
+                    return std::move(rest);
+                if (values.major != major_type::array || values.argument == 0) [[unlikely]]
+                    return cursor::fail(error::incorrect_type);
+                if (error const refused = detail::validity::check_pending_items(values.major, values.info,
+                                                                                values.argument, rest.left())
+                                              .error_or(error{});
+                    refused != error{}) [[unlikely]]
+                    return cursor::fail(refused);
+                c = std::move(rest);
+                for (std::uint64_t k = 0; k < values.argument; ++k) {
                     auto value = detail::pfr::make_element<typename U::mapped_type>(out);
-                    if (auto const r = read_in_place(d, false, [&] { return read_generic(d, value); }); !r)
-                        [[unlikely]]
-                        return r;
+                    c = read_in_place(x, false, [&] { return read_generic(std::move(c), x, value); });
+                    if (!c) [[unlikely]]
+                        return c;
                     if constexpr (requires { out.lower_bound(key); })
                         out.emplace_hint(at, key, std::move(value));
                     else
                         at = out.emplace_hint(at, key, std::move(value));
                 }
             }
-            return {};
+            return c;
         } else if constexpr (detail::reflection::is_map<U>) {
             if (h.major != major_type::map) [[unlikely]]
-                return std::unexpected(error::incorrect_type);
-            if (auto const r =
-                    detail::validity::check_pending_items(h.major, h.info, h.argument, d.encoded.size());
-                !r) [[unlikely]]
-                return r;
+                return cursor::fail(error::incorrect_type);
+            if (error const refused =
+                    detail::validity::check_pending_items(h.major, h.info, h.argument, c.left()).error_or(error{});
+                refused != error{}) [[unlikely]]
+                return cursor::fail(refused);
             out.clear();
             for (std::uint64_t i = 0; i < h.argument; ++i) {
                 auto key = detail::pfr::make_element<typename U::key_type>(out);
-                if (auto const r = read_in_place(d, false, [&] { return read_generic(d, key); }); !r) [[unlikely]]
-                    return r;
+                c = read_in_place(x, false, [&] { return read_generic(std::move(c), x, key); });
+                if (!c) [[unlikely]]
+                    return c;
                 auto value = detail::pfr::make_element<typename U::mapped_type>(out);
-                if (auto const r = read_in_place(d, false, [&] { return read_generic(d, value); }); !r) [[unlikely]]
-                    return r;
+                c = read_in_place(x, false, [&] { return read_generic(std::move(c), x, value); });
+                if (!c) [[unlikely]]
+                    return c;
                 if constexpr (requires { out.try_emplace(std::move(key), std::move(value)); }) {
-                    if (auto const r = detail::validity::check_key_unique(
-                            !out.try_emplace(std::move(key), std::move(value)).second);
-                        !r) [[unlikely]]
-                        return r;
-                } else if (auto const r = detail::validity::check_key_unique(
-                               !out.emplace(std::move(key), std::move(value)).second);
-                           !r) [[unlikely]] {
-                    return r;
+                    if (error const refused = detail::validity::check_key_unique(
+                                                  !out.try_emplace(std::move(key), std::move(value)).second)
+                                                  .error_or(error{});
+                        refused != error{}) [[unlikely]]
+                        return cursor::fail(refused);
+                } else if (error const refused = detail::validity::check_key_unique(
+                                                     !out.emplace(std::move(key), std::move(value)).second)
+                                                     .error_or(error{});
+                           refused != error{}) [[unlikely]] {
+                    return cursor::fail(refused);
                 }
             }
-            return {};
+            return c;
         } else if constexpr (requires {
                                  typename U::value_type;
                                  out.size();
                              }) {
-            return read_sequence(d, h, out);
+            return read_sequence(std::move(c), x, h, out);
         } else {
-            return read_struct(d, h, out);
+            return read_struct(std::move(c), x, h, out);
         }
     }
 
-    template <class D, class U>
-    static std::expected<void, error> read_tuple(D &d, detail::heads::head const &h, U &out)
+    template <class X, class U>
+    [[nodiscard]] static cursor read_tuple(cursor c, X &x, detail::heads::head const &h, U &out)
     {
         if (h.major != major_type::array || h.argument != std::tuple_size_v<U>) [[unlikely]]
-            return std::unexpected(error::incorrect_type);
-        std::expected<void, error> r;
+            return cursor::fail(error::incorrect_type);
         [&]<std::size_t... I>(std::index_sequence<I...>) {
-            ((r = r.and_then([&] { return read_generic(d, std::get<I>(out)); })), ...);
+            static_cast<void>((true && ... && static_cast<bool>(c = read_generic(std::move(c), x, std::get<I>(out)))));
         }(std::make_index_sequence<std::tuple_size_v<U>>());
-        return r;
+        return c;
     }
 
-    template <class D, class U>
-    static std::expected<void, error> read_sequence(D &d, detail::heads::head const &h, U &out)
+    template <class X, class U>
+    [[nodiscard]] static cursor read_sequence(cursor c, X &x, detail::heads::head const &h, U &out)
     {
         using E = typename U::value_type;
         detail::pfr::check_default_constructible<E>();
@@ -1100,20 +1157,20 @@ class basic_generic
             requires(E &&e) { out.insert(out.end(), std::move(e)); },
             "cbor::structs decodes a container with insert(end(), value); this container has none.");
         if (h.major != major_type::array) [[unlikely]]
-            return std::unexpected(error::incorrect_type);
-        if (auto const r =
-                detail::validity::check_pending_items(h.major, h.info, h.argument, d.encoded.size());
-            !r) [[unlikely]]
-            return r;
+            return cursor::fail(error::incorrect_type);
+        if (error const refused =
+                detail::validity::check_pending_items(h.major, h.info, h.argument, c.left()).error_or(error{});
+            refused != error{}) [[unlikely]]
+            return cursor::fail(refused);
         out.clear();
         if constexpr (requires { out.reserve(std::size_t{}); })
-            out.reserve(static_cast<std::size_t>(
-                std::min<std::uint64_t>(h.argument, d.encoded.size() / min_encoded_size<E>())));
+            out.reserve(
+                static_cast<std::size_t>(std::min<std::uint64_t>(h.argument, c.left() / min_encoded_size<E>())));
         for (std::uint64_t i = 0; i < h.argument; ++i) {
-            if (!detail::validity::bytes_fit(min_encoded_size<E>(), d.encoded.size())) [[unlikely]]
-                return std::unexpected(error::too_little_data);
+            if (!detail::validity::bytes_fit(min_encoded_size<E>(), c.left())) [[unlikely]]
+                return cursor::fail(error::too_little_data);
             constexpr bool keeps_addresses = is_std_vector<U> || is_std_deque<U> || is_std_list<U>;
-            if constexpr (reads_shared_values<D> && is_std_vector<U>)
+            if constexpr (reads_shared_values<X> && is_std_vector<U>)
                 detail::validity::throw_logic_error_if(
                     out.size() == out.capacity(),
                     "cbor::structs::decode_cycles: a std::vector would move the elements that it read");
@@ -1122,120 +1179,137 @@ class basic_generic
                               requires !detail::pfr::uses_allocator_aggregate<
                                   E, decltype(out.get_allocator())>();
                           }) {
-                if (auto const r = read_in_place(d, keeps_addresses,
-                                                 [&] { return read_generic(d, out.emplace_back()); });
-                    !r) [[unlikely]]
-                    return r;
-            } else if constexpr (reads_shared_values<D> && keeps_addresses) {
+                c = read_in_place(x, keeps_addresses,
+                                  [&] { return read_generic(std::move(c), x, out.emplace_back()); });
+                if (!c) [[unlikely]]
+                    return c;
+            } else if constexpr (reads_shared_values<X> && keeps_addresses) {
                 E &element = *out.insert(out.end(), detail::pfr::make_element<E>(out));
-                if (auto const r = read_in_place(d, true, [&] { return read_generic(d, element); }); !r)
-                    [[unlikely]]
-                    return r;
+                c = read_in_place(x, true, [&] { return read_generic(std::move(c), x, element); });
+                if (!c) [[unlikely]]
+                    return c;
             } else {
                 E element = detail::pfr::make_element<E>(out);
-                if (auto const r = read_in_place(d, false, [&] { return read_generic(d, element); }); !r)
-                    [[unlikely]]
-                    return r;
+                c = read_in_place(x, false, [&] { return read_generic(std::move(c), x, element); });
+                if (!c) [[unlikely]]
+                    return c;
                 out.insert(out.end(), std::move(element));
             }
         }
-        return {};
+        return c;
     }
 
+    template <class D>
+    struct extended_time {
+        D ticks;
+        rfc9581::timescale timescale;
+        std::optional<std::string_view> zone;
+    };
+
     template <class D, bool zoned = false>
-    static std::expected<std::tuple<D, rfc9581::timescale, std::optional<std::string_view>>, error>
-    read_extended_time(detail::heads::decoder<true> &d)
+    [[nodiscard]] static taken<extended_time<D>> read_extended_time(cursor c)
     {
-        auto const h = decode_head_through_self_described_cbor(d);
-        if (!h) [[unlikely]]
-            return std::unexpected(h.error());
-        if (auto const r = detail::validity::check_extended_time_map(h->major, h->info, h->argument, d.encoded.size());
-            !r) [[unlikely]]
-            return std::unexpected(r.error());
+        auto [entries, h] = decode_head_through_self_described_cbor(std::move(c));
+        if (!entries) [[unlikely]]
+            return {std::move(entries), extended_time<D>{}};
+        if (error const refused =
+                detail::validity::check_extended_time_map(h.major, h.info, h.argument, entries.left())
+                    .error_or(error{});
+            refused != error{}) [[unlikely]]
+            return {cursor::fail(refused), extended_time<D>{}};
+        c = std::move(entries);
         std::optional<std::variant<std::int64_t, double>> base;
         std::optional<std::pair<std::uint64_t, rfc9581::map_key>> fraction;
         std::optional<rfc9581::timescale> timescale;
         std::optional<std::string_view> zone;
-        for (std::uint64_t entry = 0; entry < h->argument; ++entry) {
-            auto const k = decode_head_through_self_described_cbor(d);
-            if (!k) [[unlikely]]
-                return std::unexpected(k.error());
+        for (std::uint64_t entry = 0; entry < h.argument; ++entry) {
+            auto [after_key, k] = decode_head_through_self_described_cbor(std::move(c));
+            if (!after_key) [[unlikely]]
+                return {std::move(after_key), extended_time<D>{}};
+            c = std::move(after_key);
             std::optional<rfc9581::map_key> key;
-            if (k->major == major_type::text_string) {
-                if (auto const t = d.decode_string(k->argument); !t) [[unlikely]]
-                    return std::unexpected(t.error());
+            if (k.major == major_type::text_string) {
+                c = std::move(c).skip(k.argument);
+                if (!c) [[unlikely]]
+                    return {std::move(c), extended_time<D>{}};
             } else {
-                auto const known = detail::validity::check_extended_time_key(k->major, k->argument);
+                auto const known = detail::validity::check_extended_time_key(k.major, k.argument);
                 if (!known) [[unlikely]]
-                    return std::unexpected(known.error());
+                    return {cursor::fail(known.error()), extended_time<D>{}};
                 key = *known;
             }
             if constexpr (!zoned) {
                 if (key == rfc9581::map_key::time_zone_hint_critical) [[unlikely]]
-                    return std::unexpected(error::inadmissible_type_for_tag_content);
+                    return {cursor::fail(error::inadmissible_type_for_tag_content), extended_time<D>{}};
                 if (key == rfc9581::map_key::time_zone_hint)
                     key.reset();
             }
             if (!key) {
-                if (auto const s = detail::heads::skip_item(d); !s) [[unlikely]]
-                    return std::unexpected(s.error());
+                c = well_formedness::skip_item(std::move(c));
+                if (!c) [[unlikely]]
+                    return {std::move(c), extended_time<D>{}};
                 continue;
             }
-            auto const v = decode_head_through_self_described_cbor(d);
-            if (!v) [[unlikely]]
-                return std::unexpected(v.error());
+            auto [after_value, v] = decode_head_through_self_described_cbor(std::move(c));
+            if (!after_value) [[unlikely]]
+                return {std::move(after_value), extended_time<D>{}};
+            c = std::move(after_value);
+            error refused{};
             if (*key == rfc9581::map_key::base_time) {
-                if (auto const r = detail::validity::check_extended_time_entry_once(base.has_value()); !r) [[unlikely]]
-                    return std::unexpected(r.error());
-                if (v->major == major_type::simple) {
-                    if (!head_accepted<double>(*v)) [[unlikely]]
-                        return std::unexpected(error::inadmissible_type_for_tag_content);
-                    base = detail::ieee754::decode_float(v->info, v->argument);
-                } else if (v->major != major_type::unsigned_integer && v->major != major_type::negative_integer)
+                refused = detail::validity::check_extended_time_entry_once(base.has_value()).error_or(error{});
+                if (refused != error{}) [[unlikely]] {
+                } else if (v.major == major_type::simple) {
+                    if (!head_accepted<double>(v)) [[unlikely]]
+                        refused = error::inadmissible_type_for_tag_content;
+                    else
+                        base = detail::ieee754::decode_float(v.info, v.argument);
+                } else if (v.major != major_type::unsigned_integer && v.major != major_type::negative_integer)
                     [[unlikely]] {
-                    return std::unexpected(error::inadmissible_type_for_tag_content);
+                    refused = error::inadmissible_type_for_tag_content;
                 } else {
                     std::int64_t seconds = 0;
-                    if (auto const r = read_integer<std::int64_t>(*v, seconds); !r) [[unlikely]]
-                        return std::unexpected(r.error());
+                    refused = read_integer<std::int64_t>(v, seconds).error_or(error{});
                     base = seconds;
                 }
             } else if (std::ranges::contains(detail::validity::fraction_keys, *key)) {
-                if (auto const r = detail::validity::check_extended_time_entry_once(fraction.has_value()); !r)
-                    [[unlikely]]
-                    return std::unexpected(r.error());
-                if (v->major != major_type::unsigned_integer) [[unlikely]]
-                    return std::unexpected(error::inadmissible_type_for_tag_content);
-                fraction = std::pair{v->argument, *key};
+                refused = detail::validity::check_extended_time_entry_once(fraction.has_value()).error_or(error{});
+                if (refused == error{} && v.major != major_type::unsigned_integer) [[unlikely]]
+                    refused = error::inadmissible_type_for_tag_content;
+                fraction = std::pair{v.argument, *key};
             } else if (*key == rfc9581::map_key::time_zone_hint || *key == rfc9581::map_key::time_zone_hint_critical) {
-                if (auto const r = detail::validity::check_extended_time_entry_once(zone.has_value()); !r) [[unlikely]]
-                    return std::unexpected(r.error());
-                if (v->major != major_type::text_string) [[unlikely]]
-                    return std::unexpected(error::inadmissible_type_for_tag_content);
-                auto const name = d.decode_string(v->argument);
-                if (!name) [[unlikely]]
-                    return std::unexpected(name.error());
-                zone = *name;
+                refused = detail::validity::check_extended_time_entry_once(zone.has_value()).error_or(error{});
+                if (refused == error{} && v.major != major_type::text_string) [[unlikely]]
+                    refused = error::inadmissible_type_for_tag_content;
+                if (refused == error{}) {
+                    auto [rest, name] = std::move(c).take(v.argument);
+                    if (!rest) [[unlikely]]
+                        return {std::move(rest), extended_time<D>{}};
+                    c = std::move(rest);
+                    zone = name.text();
+                }
             } else {
-                if (auto const r = detail::validity::check_extended_time_entry_once(timescale.has_value()); !r)
-                    [[unlikely]]
-                    return std::unexpected(r.error());
-                auto const scale = detail::validity::check_timescale(v->major, v->argument);
-                if (!scale) [[unlikely]]
-                    return std::unexpected(scale.error());
-                timescale = *scale;
+                refused = detail::validity::check_extended_time_entry_once(timescale.has_value()).error_or(error{});
+                if (refused == error{}) {
+                    auto const scale = detail::validity::check_timescale(v.major, v.argument);
+                    if (!scale) [[unlikely]]
+                        refused = scale.error();
+                    else
+                        timescale = *scale;
+                }
             }
+            if (refused != error{}) [[unlikely]]
+                return {cursor::fail(refused), extended_time<D>{}};
         }
         if (!base || (fraction && !std::holds_alternative<std::int64_t>(*base))) [[unlikely]]
-            return std::unexpected(error::inadmissible_type_for_tag_content);
+            return {cursor::fail(error::inadmissible_type_for_tag_content), extended_time<D>{}};
         auto const ticks =
             fraction ? detail::validity::check_extended_time_ticks<D>(std::get<std::int64_t>(*base), fraction->first,
                                                                       fraction->second)
                      : std::visit([](auto const seconds) { return detail::validity::check_epoch_ticks<D>(seconds); },
                                   *base);
         if (!ticks) [[unlikely]]
-            return std::unexpected(ticks.error());
-        return std::tuple{*ticks, timescale.value_or(rfc9581::timescale::utc), zone};
+            return {cursor::fail(ticks.error()), extended_time<D>{}};
+        return {std::move(c), extended_time<D>{*ticks, timescale.value_or(rfc9581::timescale::utc), zone}};
     }
 
 #if __cpp_lib_chrono >= 201907L && defined(__cpp_lib_spanstream)
@@ -1281,158 +1355,168 @@ class basic_generic
 #endif
     }
 
-    template <class D>
-    static std::expected<D, error> read_ptp_ticks(detail::heads::decoder<true> &d, detail::heads::head const &tag)
+    template <class D, class X>
+    [[nodiscard]] static taken<D> read_ptp_ticks(cursor c, X &x, detail::heads::head const &tag)
     {
+        std::expected<D, error> ticks = std::unexpected(error::incorrect_type);
         if (tag.argument == std::to_underlying(rfc9581::tag_number::extended_time)) {
-            auto const t = read_extended_time<D>(d);
-            if (!t) [[unlikely]]
-                return std::unexpected(t.error());
-            if (std::get<1>(*t) == rfc9581::timescale::tai) [[likely]]
-                return std::get<0>(*t);
+            auto [rest, t] = read_extended_time<D>(std::move(c));
+            if (!rest) [[unlikely]]
+                return {std::move(rest), D{}};
+            c = std::move(rest);
+            if (t.timescale == rfc9581::timescale::tai) [[likely]]
+                return {std::move(c), t.ticks};
 #if __cpp_lib_chrono >= 201907L && defined(__cpp_lib_spanstream)
-            return convert_utc_to_tai(std::get<0>(*t)).and_then([](D const tai) {
+            ticks = convert_utc_to_tai(t.ticks).and_then([](D const tai) {
                 return detail::validity::check_shifted_ticks(tai, -detail::validity::ptp_epoch_since_tai_clock_epoch);
             });
 #else
-            return std::unexpected(error::inadmissible_type_for_tag_content);
+            ticks = std::unexpected(error::inadmissible_type_for_tag_content);
+#endif
+        } else {
+#if __cpp_lib_chrono >= 201907L && defined(__cpp_lib_spanstream)
+            std::chrono::sys_time<D> utc{};
+            c = read_tag_content(std::move(c), x, utc, tag);
+            if (!c) [[unlikely]]
+                return {std::move(c), D{}};
+            ticks = convert_utc_to_tai(utc.time_since_epoch()).and_then([](D const tai) {
+                return detail::validity::check_shifted_ticks(tai, -detail::validity::ptp_epoch_since_tai_clock_epoch);
+            });
+#else
+            static_cast<void>(x);
 #endif
         }
-#if __cpp_lib_chrono >= 201907L && defined(__cpp_lib_spanstream)
-        std::chrono::sys_time<D> utc{};
-        if (auto const r = read_tag_content(d, utc, tag); !r) [[unlikely]]
-            return std::unexpected(r.error());
-        return convert_utc_to_tai(utc.time_since_epoch()).and_then([](D const tai) {
-            return detail::validity::check_shifted_ticks(tai, -detail::validity::ptp_epoch_since_tai_clock_epoch);
-        });
-#else
-        return std::unexpected(error::incorrect_type);
-#endif
+        if (!ticks) [[unlikely]]
+            return {cursor::fail(ticks.error()), D{}};
+        return {std::move(c), *ticks};
     }
 
     template <class U>
-    static std::expected<void, error> read_epoch_days(detail::heads::decoder<true> &d, U &out)
+    [[nodiscard]] static cursor read_epoch_days(cursor c, U &out)
     {
-        auto const h = decode_head_through_self_described_cbor(d);
-        if (!h) [[unlikely]]
-            return std::unexpected(h.error());
+        auto [rest, h] = decode_head_through_self_described_cbor(std::move(c));
+        if (!rest) [[unlikely]]
+            return std::move(rest);
         std::int64_t days = 0;
-        if (auto const r = read_integer<std::int64_t>(*h, days); !r) [[unlikely]]
-            return r;
+        if (error const refused = read_integer<std::int64_t>(h, days).error_or(error{}); refused != error{})
+            [[unlikely]]
+            return cursor::fail(refused);
         auto const ticks = detail::validity::check_seconds_of_days(days).and_then(
             [](std::int64_t const seconds) { return detail::validity::check_epoch_ticks<typename U::duration>(seconds); });
         if (!ticks) [[unlikely]]
-            return std::unexpected(ticks.error());
+            return cursor::fail(ticks.error());
         out = U{*ticks};
-        return {};
+        return std::move(rest);
     }
 
     template <class U>
-    static std::expected<void, error> read_epoch(detail::heads::decoder<true> &d, U &out)
+    [[nodiscard]] static cursor read_epoch(cursor c, U &out)
     {
         using D = typename U::duration;
-        auto const h = decode_head_through_self_described_cbor(d);
-        if (!h) [[unlikely]]
-            return std::unexpected(h.error());
+        auto [rest, h] = decode_head_through_self_described_cbor(std::move(c));
+        if (!rest) [[unlikely]]
+            return std::move(rest);
         std::expected<D, error> ticks;
-        if (h->major == major_type::simple) {
-            if (!head_accepted<double>(*h)) [[unlikely]]
-                return std::unexpected(error::inadmissible_type_for_tag_content);
-            ticks = detail::validity::check_epoch_ticks<D>(detail::ieee754::decode_float(h->info, h->argument));
-        } else if (h->major != major_type::unsigned_integer && h->major != major_type::negative_integer) [[unlikely]] {
-            return std::unexpected(error::inadmissible_type_for_tag_content);
+        if (h.major == major_type::simple) {
+            if (!head_accepted<double>(h)) [[unlikely]]
+                return cursor::fail(error::inadmissible_type_for_tag_content);
+            ticks = detail::validity::check_epoch_ticks<D>(detail::ieee754::decode_float(h.info, h.argument));
+        } else if (h.major != major_type::unsigned_integer && h.major != major_type::negative_integer) [[unlikely]] {
+            return cursor::fail(error::inadmissible_type_for_tag_content);
         } else {
             std::int64_t seconds = 0;
-            if (auto const r = read_integer<std::int64_t>(*h, seconds); !r) [[unlikely]]
-                return r;
+            if (error const refused = read_integer<std::int64_t>(h, seconds).error_or(error{}); refused != error{})
+                [[unlikely]]
+                return cursor::fail(refused);
             ticks = detail::validity::check_epoch_ticks<D>(seconds);
         }
         if (!ticks) [[unlikely]]
-            return std::unexpected(ticks.error());
+            return cursor::fail(ticks.error());
         out = U{*ticks};
-        return {};
+        return std::move(rest);
     }
 
 #if __cpp_lib_chrono >= 201907L && defined(__cpp_lib_spanstream)
     template <class U, std::size_t N>
-    static std::expected<void, error> parse_text(detail::heads::decoder<true> &d, U &out,
-                                                 std::array<char const *, N> const &formats)
+    [[nodiscard]] static cursor parse_text(cursor c, U &out, std::array<char const *, N> const &formats)
     {
-        auto const h = decode_head_through_self_described_cbor(d);
-        if (!h) [[unlikely]]
-            return std::unexpected(h.error());
-        if (h->major != major_type::text_string) [[unlikely]]
-            return std::unexpected(error::incorrect_type);
-        auto const text = d.decode_string(h->argument);
-        if (!text) [[unlikely]]
-            return std::unexpected(text.error());
+        auto [content, h] = decode_head_through_self_described_cbor(std::move(c));
+        if (!content) [[unlikely]]
+            return std::move(content);
+        if (h.major != major_type::text_string) [[unlikely]]
+            return cursor::fail(error::incorrect_type);
+        auto [rest, text] = std::move(content).take(h.argument);
+        if (!rest) [[unlikely]]
+            return std::move(rest);
         for (char const *const format : formats) {
             U value{};
-            std::ispanstream in(*text);
+            std::ispanstream in(text.text());
             in >> std::chrono::parse(format, value);
             bool valid = !in.fail() && in.peek() == std::ispanstream::traits_type::eof();
             if constexpr (std::same_as<U, std::chrono::year_month_day>)
                 valid = valid && value.ok();
             if (valid) {
                 out = value;
-                return {};
+                return std::move(rest);
             }
         }
-        return std::unexpected(error::incorrect_type);
+        return cursor::fail(error::incorrect_type);
     }
 #endif
 
-    template <class Decoder, class U>
-    static std::expected<void, error> read_tag_content(Decoder &d, U &out, detail::heads::head const &tag)
+    template <class X, class U>
+    [[nodiscard]] static cursor read_tag_content(cursor c, X &x, U &out, detail::heads::head const &tag)
     {
         if constexpr (is_sys_time<U>) {
             if (tag.argument == std::to_underlying(rfc8949::tag_number::epoch_based_date_time)) [[likely]]
-                return read_epoch(d, out);
+                return read_epoch(std::move(c), out);
 #if __cpp_lib_chrono >= 201907L && defined(__cpp_lib_spanstream)
             if (tag.argument == std::to_underlying(rfc8949::tag_number::standard_date_time_string))
-                return parse_text(d, out, date_time_formats);
+                return parse_text(std::move(c), out, date_time_formats);
 #endif
             if (tag.argument == std::to_underlying(rfc9581::tag_number::extended_time)) {
-                auto const t = read_extended_time<typename U::duration>(d);
-                if (!t) [[unlikely]]
-                    return std::unexpected(t.error());
-                auto const ticks = convert_to_utc(std::get<0>(*t), std::get<1>(*t));
+                auto [rest, t] = read_extended_time<typename U::duration>(std::move(c));
+                if (!rest) [[unlikely]]
+                    return std::move(rest);
+                auto const ticks = convert_to_utc(t.ticks, t.timescale);
                 if (!ticks) [[unlikely]]
-                    return std::unexpected(ticks.error());
+                    return cursor::fail(ticks.error());
                 out = U{*ticks};
-                return {};
+                return std::move(rest);
             }
-            return read_epoch_days(d, out);
+            return read_epoch_days(std::move(c), out);
         } else if constexpr (is_tai_time<U> || is_gps_time<U> || is_utc_time<U>) {
             using D = typename U::duration;
-            auto const ptp = read_ptp_ticks<D>(d, tag);
-            if (!ptp) [[unlikely]]
-                return std::unexpected(ptp.error());
+            auto [rest, ptp] = read_ptp_ticks<D>(std::move(c), x, tag);
+            if (!rest) [[unlikely]]
+                return std::move(rest);
             if constexpr (is_gps_time<U>) {
-                auto const gps = detail::validity::check_shifted_ticks(*ptp, -detail::validity::tai_minus_gps);
+                auto const gps = detail::validity::check_shifted_ticks(ptp, -detail::validity::tai_minus_gps);
                 if (!gps) [[unlikely]]
-                    return std::unexpected(gps.error());
+                    return cursor::fail(gps.error());
                 out = U{*gps};
-                return {};
+                return std::move(rest);
             } else {
-                auto const tai = detail::validity::check_shifted_ticks(*ptp, detail::validity::ptp_epoch_since_tai_clock_epoch);
+                auto const tai = detail::validity::check_shifted_ticks(ptp, detail::validity::ptp_epoch_since_tai_clock_epoch);
                 if (!tai) [[unlikely]]
-                    return std::unexpected(tai.error());
+                    return cursor::fail(tai.error());
                 if constexpr (is_tai_time<U>) {
                     out = U{*tai};
-                    return {};
+                    return std::move(rest);
                 } else {
 #if __cpp_lib_chrono >= 201907L && defined(__cpp_lib_spanstream)
-                    if (auto const r = detail::validity::check_clock_range(*tai, detail::validity::clock_offset_bound);
-                        !r) [[unlikely]]
-                        return r;
+                    if (error const refused =
+                            detail::validity::check_clock_range(*tai, detail::validity::clock_offset_bound)
+                                .error_or(error{});
+                        refused != error{}) [[unlikely]]
+                        return cursor::fail(refused);
                     auto const utc = detail::validity::check_exact_ticks<D>(
                         std::chrono::clock_cast<std::chrono::utc_clock>(std::chrono::tai_time<D>{*tai}).time_since_epoch());
                     if (!utc) [[unlikely]]
-                        return std::unexpected(utc.error());
+                        return cursor::fail(utc.error());
                     out = U{*utc};
 #endif
-                    return {};
+                    return std::move(rest);
                 }
             }
         } else if constexpr (is_file_time<U> || is_zoned_time<U>) {
@@ -1440,107 +1524,120 @@ class basic_generic
             using D = typename U::duration;
             if constexpr (is_file_time<U>) {
                 std::chrono::sys_time<D> utc{};
-                if (auto const r = read_tag_content(d, utc, tag); !r) [[unlikely]]
-                    return r;
-                if (auto const r = detail::validity::check_clock_range(utc.time_since_epoch(), file_clock_bound()); !r)
-                    [[unlikely]]
-                    return r;
+                c = read_tag_content(std::move(c), x, utc, tag);
+                if (!c) [[unlikely]]
+                    return c;
+                if (error const refused =
+                        detail::validity::check_clock_range(utc.time_since_epoch(), file_clock_bound())
+                            .error_or(error{});
+                    refused != error{}) [[unlikely]]
+                    return cursor::fail(refused);
                 auto const file = detail::validity::check_exact_ticks<D>(
                     std::chrono::clock_cast<std::chrono::file_clock>(utc).time_since_epoch());
                 if (!file) [[unlikely]]
-                    return std::unexpected(file.error());
+                    return cursor::fail(file.error());
                 out = U{*file};
             } else {
-                auto const t = read_extended_time<D, true>(d);
-                if (!t) [[unlikely]]
-                    return std::unexpected(t.error());
-                auto const utc = convert_to_utc(std::get<0>(*t), std::get<1>(*t));
+                auto [rest, t] = read_extended_time<D, true>(std::move(c));
+                if (!rest) [[unlikely]]
+                    return std::move(rest);
+                c = std::move(rest);
+                auto const utc = convert_to_utc(t.ticks, t.timescale);
                 if (!utc) [[unlikely]]
-                    return std::unexpected(utc.error());
-                auto const zone =
-                    detail::validity::check_time_zone(std::get<2>(*t).value_or(detail::validity::utc_zone_name));
+                    return cursor::fail(utc.error());
+                auto const zone = detail::validity::check_time_zone(t.zone.value_or(detail::validity::utc_zone_name));
                 if (!zone) [[unlikely]]
-                    return std::unexpected(zone.error());
+                    return cursor::fail(zone.error());
                 out = U{*zone, std::chrono::sys_time<D>{*utc}};
             }
 #endif
-            return {};
+            return c;
         } else if constexpr (is_duration<U>) {
-            auto const t = read_extended_time<U>(d);
-            if (!t) [[unlikely]]
-                return std::unexpected(t.error());
-            if (std::get<1>(*t) != rfc9581::timescale::utc) [[unlikely]]
-                return std::unexpected(error::inadmissible_type_for_tag_content);
-            out = std::get<0>(*t);
-            return {};
+            auto [rest, t] = read_extended_time<U>(std::move(c));
+            if (!rest) [[unlikely]]
+                return std::move(rest);
+            if (t.timescale != rfc9581::timescale::utc) [[unlikely]]
+                return cursor::fail(error::inadmissible_type_for_tag_content);
+            out = t.ticks;
+            return std::move(rest);
         } else if constexpr (std::same_as<U, std::chrono::year_month_day>) {
 #if __cpp_lib_chrono >= 201907L && defined(__cpp_lib_spanstream)
             if (tag.argument == std::to_underlying(rfc8943::tag_number::full_date_string))
-                return parse_text(d, out, full_date_formats);
+                return parse_text(std::move(c), out, full_date_formats);
 #endif
             std::chrono::days::rep days = 0;
-            auto const h = decode_head_through_self_described_cbor(d);
-            if (!h) [[unlikely]]
-                return std::unexpected(h.error());
-            if (auto const r = read_integer<std::chrono::days::rep>(*h, days); !r) [[unlikely]]
-                return r;
-            if (auto const r = detail::validity::check_day_count(days); !r) [[unlikely]]
-                return r;
-            out = std::chrono::year_month_day{std::chrono::sys_days{std::chrono::days{days}}};
-            return {};
-        } else if constexpr (is_set<U>) {
-            auto const h = decode_head_through_self_described_cbor(d);
-            if (!h) [[unlikely]]
-                return std::unexpected(h.error());
-            if (h->major != major_type::array) [[unlikely]]
-                return std::unexpected(error::incorrect_type);
-            if (auto const r =
-                    detail::validity::check_pending_items(h->major, h->info, h->argument, d.encoded.size());
-                !r) [[unlikely]]
-                return r;
-            out.clear();
-            for (std::uint64_t i = 0; i < h->argument; ++i) {
-                auto element = detail::pfr::make_element<typename U::value_type>(out);
-                if (auto const r = read_in_place(d, false, [&] { return read_generic(d, element); }); !r)
-                    [[unlikely]]
-                    return r;
-                if (auto const r = detail::validity::check_key_unique(!out.insert(std::move(element)).second);
-                    !r) [[unlikely]]
-                    return r;
-            }
-            return {};
-        } else {
-            auto const b = d.decode_head();
-            if (!b) [[unlikely]]
-                return std::unexpected(b.error());
-            if (error const c = detail::validity::check_tag_content(tag.argument, b->major).error_or(error{});
-                c != error{}) [[unlikely]]
-                return std::unexpected(c);
-            auto const bytes = d.decode_string(b->argument);
-            if (!bytes) [[unlikely]]
-                return std::unexpected(bytes.error());
-            if (auto const r = detail::validity::check_typed_array(tag.argument, bytes->size()); !r)
+            auto [rest, h] = decode_head_through_self_described_cbor(std::move(c));
+            if (!rest) [[unlikely]]
+                return std::move(rest);
+            if (error const refused = read_integer<std::chrono::days::rep>(h, days).error_or(error{});
+                refused != error{}) [[unlikely]]
+                return cursor::fail(refused);
+            if (error const refused = detail::validity::check_day_count(days).error_or(error{}); refused != error{})
                 [[unlikely]]
-                return r;
-            return read_typed_array_elements(std::span<char const>(*bytes), out);
+                return cursor::fail(refused);
+            out = std::chrono::year_month_day{std::chrono::sys_days{std::chrono::days{days}}};
+            return std::move(rest);
+        } else if constexpr (is_set<U>) {
+            auto [elements, h] = decode_head_through_self_described_cbor(std::move(c));
+            if (!elements) [[unlikely]]
+                return std::move(elements);
+            if (h.major != major_type::array) [[unlikely]]
+                return cursor::fail(error::incorrect_type);
+            if (error const refused =
+                    detail::validity::check_pending_items(h.major, h.info, h.argument, elements.left())
+                        .error_or(error{});
+                refused != error{}) [[unlikely]]
+                return cursor::fail(refused);
+            c = std::move(elements);
+            out.clear();
+            for (std::uint64_t i = 0; i < h.argument; ++i) {
+                auto element = detail::pfr::make_element<typename U::value_type>(out);
+                c = read_in_place(x, false, [&] { return read_generic(std::move(c), x, element); });
+                if (!c) [[unlikely]]
+                    return c;
+                if (error const refused =
+                        detail::validity::check_key_unique(!out.insert(std::move(element)).second).error_or(error{});
+                    refused != error{}) [[unlikely]]
+                    return cursor::fail(refused);
+            }
+            return c;
+        } else {
+            auto [content, b] = decode_head(std::move(c));
+            if (!content) [[unlikely]]
+                return std::move(content);
+            if (error const refused = detail::validity::check_tag_content(tag.argument, b.major).error_or(error{});
+                refused != error{}) [[unlikely]]
+                return cursor::fail(refused);
+            auto [rest, elements] = std::move(content).enter(b.argument);
+            if (!rest) [[unlikely]]
+                return std::move(rest);
+            if (error const refused =
+                    detail::validity::check_typed_array(tag.argument, elements.left()).error_or(error{});
+                refused != error{}) [[unlikely]]
+                return cursor::fail(refused);
+            if (cursor read = read_typed_array_elements(std::move(elements), out); !read) [[unlikely]]
+                return read;
+            return std::move(rest);
         }
     }
 
     template <class U>
-    static std::expected<void, error> read_typed_array_elements(std::span<char const> const elements, U &out)
+    [[nodiscard]] static cursor read_typed_array_elements(cursor elements, U &out)
     {
         using E = typename U::value_type;
-        std::size_t const count = elements.size() / sizeof(E);
+        std::size_t const count = elements.left() / sizeof(E);
         if constexpr (is_std_array<U>) {
             if (count != out.size()) [[unlikely]]
-                return std::unexpected(error::incorrect_type);
+                return cursor::fail(error::incorrect_type);
         } else {
             out.resize(count);
         }
-        for (std::size_t i = 0; i < count; ++i)
-            out[i] = detail::reflection::read_typed_array_element<E>(
-                elements.subspan(i * sizeof(E)).template first<sizeof(E)>());
-        return {};
+        for (E &element : out) {
+            auto [rest, block] = std::move(elements).template take<sizeof(E)>();
+            element = block.template little_endian<E>();
+            elements = std::move(rest);
+        }
+        return elements;
     }
 
     template <class U, std::size_t I>
@@ -1603,78 +1700,106 @@ class basic_generic
                (key.major != major_type::text_string || text == key.text);
     }
 
-    template <class D, class U>
-    static std::expected<void, error> read_struct(D &d, detail::heads::head const &first, U &out)
+    template <class U>
+    static constexpr bool holds_itself = []<std::size_t... I>(std::index_sequence<I...>) {
+        return (false || ... ||
+                any_reached<[]<class V>() { return std::same_as<V, U>; },
+                            std::remove_cvref_t<decltype(detail::pfr::get<I>(std::declval<U &>()))>>());
+    }(std::make_index_sequence<detail::pfr::tuple_size_v<U>>());
+
+    template <class X, class U>
+    [[nodiscard]] static cursor read_struct(cursor c, X &x, detail::heads::head const &first, U &out)
+    {
+        if constexpr (holds_itself<U>) {
+            if (!x.work.descend()) [[unlikely]]
+                return cursor::fail(error::nesting_depth_exceeded);
+            cursor after = read_members(std::move(c), x, first, out);
+            x.work.ascend();
+            return after;
+        } else {
+            return read_members(std::move(c), x, first, out);
+        }
+    }
+
+    template <class X, class U>
+    [[nodiscard]] static cursor read_members(cursor c, X &x, detail::heads::head const &first, U &out)
     {
         static_assert(detail::pfr::struct_readable<U>());
         constexpr std::size_t count = detail::pfr::tuple_size_v<U>;
-        std::expected<detail::heads::head, error> h = first;
+        detail::heads::head h = first;
         if constexpr (constexpr std::optional<std::uint64_t> tag = detail::reflection::tag_number_of<U>(); tag.has_value()) {
             if (first.major != major_type::tag || first.argument != *tag) [[unlikely]]
-                return std::unexpected(error::incorrect_type);
-            h = decode_head_through_self_described_cbor(d);
-            if (!h) [[unlikely]]
-                return std::unexpected(h.error());
+                return cursor::fail(error::incorrect_type);
+            auto [rest, content] = decode_head_through_self_described_cbor(std::move(c));
+            if (!rest) [[unlikely]]
+                return std::move(rest);
+            c = std::move(rest);
+            h = content;
         }
-        if (h->major != major_type::map) [[unlikely]]
-            return std::unexpected(error::incorrect_type);
+        if (h.major != major_type::map) [[unlikely]]
+            return cursor::fail(error::incorrect_type);
         std::bitset<count> found;
-        auto const read_member =
-            [&]<std::size_t I>(std::integral_constant<std::size_t, I>) -> std::expected<void, error> {
-            if (auto const unique = detail::validity::check_key_unique(found.test(I)); !unique) [[unlikely]]
-                return unique;
+        auto const read_member = [&]<std::size_t I>(std::integral_constant<std::size_t, I>) {
+            if (error const refused = detail::validity::check_key_unique(found.test(I)).error_or(error{});
+                refused != error{}) [[unlikely]] {
+                c = cursor::fail(refused);
+                return;
+            }
             found.set(I);
-            return read_generic(d, detail::pfr::get<I>(out));
+            c = read_generic(std::move(c), x, detail::pfr::get<I>(out));
         };
-        for (std::uint64_t entry = 0; entry < h->argument; ++entry) {
-            auto k = decode_head_through_self_described_cbor(d);
-            if (!k) [[unlikely]]
-                return std::unexpected(k.error());
-            detail::heads::head key = *k;
+        for (std::uint64_t entry = 0; entry < h.argument; ++entry) {
+            auto [after_key, k] = decode_head_through_self_described_cbor(std::move(c));
+            if (!after_key) [[unlikely]]
+                return std::move(after_key);
+            c = std::move(after_key);
+            detail::heads::head key = k;
             std::string_view text;
             if (detail::heads::is_bignum(key.major, key.argument)) [[unlikely]] {
-                auto const read = d.decode_bignum(key.argument);
-                if (!read) [[unlikely]]
-                    return std::unexpected(read.error());
-                if (*read)
-                    key = **read;
+                auto [rest, digits] = decode_bignum_content(std::move(c), key.argument);
+                if (!rest) [[unlikely]]
+                    return std::move(rest);
+                c = std::move(rest);
+                if (auto const integer = detail::heads::convert_bignum_to_integer(key.argument, std::span(digits)))
+                    key = *integer;
             } else if (key.major == major_type::text_string) {
-                auto const t = d.decode_string(key.argument);
-                if (!t) [[unlikely]]
-                    return std::unexpected(t.error());
-                text = *t;
+                auto [rest, name] = std::move(c).take(key.argument);
+                if (!rest) [[unlikely]]
+                    return std::move(rest);
+                c = std::move(rest);
+                text = name.text();
             } else if (key.major != major_type::unsigned_integer && key.major != major_type::negative_integer) {
                 if (key.major == major_type::byte_string) {
-                    if (auto const b = d.decode_string(key.argument); !b) [[unlikely]]
-                        return std::unexpected(b.error());
+                    c = std::move(c).skip(key.argument);
+                    if (!c) [[unlikely]]
+                        return c;
                 } else if (key.major == major_type::array || key.major == major_type::map ||
                            key.major == major_type::tag) [[unlikely]] {
                     std::uint64_t const items = detail::validity::count_enclosed_data_items(key.major, key.argument);
-                    if (auto const p = detail::validity::check_bytes_left(items, d.encoded.size()); !p)
-                        [[unlikely]]
-                        return std::unexpected(p.error());
-                    if constexpr (reads_shared_values<D>)
+                    if (error const refused = detail::validity::check_bytes_left(items, c.left()).error_or(error{});
+                        refused != error{}) [[unlikely]]
+                        return cursor::fail(refused);
+                    if constexpr (reads_shared_values<X>)
                         if (key.major == major_type::tag &&
                             key.argument == std::to_underlying(rfc8949::tag_number::shareable))
-                            d.objects.marks.push_back({nullptr, nullptr, true});
-                    for (std::uint64_t i = 0; i < items; ++i)
-                        if (auto const e = skip_value(d); !e) [[unlikely]]
-                            return e;
+                            x.objects.marks.push_back({nullptr, nullptr, true});
+                    for (std::uint64_t i = 0; i < items; ++i) {
+                        c = skip_value(std::move(c), x);
+                        if (!c) [[unlikely]]
+                            return c;
+                    }
                 }
             }
-            std::expected<void, error> r;
             bool const matched = [&]<std::size_t... I>(std::index_sequence<I...>) {
                 return (
                     false || ... ||
                     (key_matches<U, I>(key, text) &&
-                     (static_cast<void>(r = read_member(std::integral_constant<std::size_t, I>{})), true)));
+                     (read_member(std::integral_constant<std::size_t, I>{}), true)));
             }(std::make_index_sequence<count>());
-            if (!matched) {
-                if (auto const s = skip_value(d); !s) [[unlikely]]
-                    return s;
-            } else if (!r) [[unlikely]] {
-                return r;
-            }
+            if (!matched)
+                c = skip_value(std::move(c), x);
+            if (!c) [[unlikely]]
+                return c;
         }
         bool const missing = [&]<std::size_t... I>(std::index_sequence<I...>) {
             return (false || ... ||
@@ -1682,8 +1807,8 @@ class basic_generic
                      !found.test(I)));
         }(std::make_index_sequence<count>());
         if (missing) [[unlikely]]
-            return std::unexpected(error::key_not_found);
-        return {};
+            return cursor::fail(error::key_not_found);
+        return c;
     }
 
     template <class U>
@@ -2697,7 +2822,7 @@ inline result<std::size_t> encode_cycles(Target &&out, T const &value)
  * | `cbor::tagged_item<N, E>` | tag N on the item of E |
  * | `U*` with U not `char`, `std::unique_ptr<U>`, `std::shared_ptr<U>` | `null` when empty, else the item of U |
  * | a struct | a map; a struct in a struct is a map in a map |
- * | a struct that holds a `std::vector` of itself | a map whose arrays hold maps of the same form, to the depth that the stack of the thread holds; a deeper item gives `nesting_depth_exceeded` |
+ * | a struct that holds a `std::vector` of itself | a map whose arrays hold maps of the same form, to the depth that the stack of the thread holds and at most 1024 structs deep; a deeper item gives `nesting_depth_exceeded` |
  *
  * `decode` gives `incorrect_type` for another item: a `std::string` takes a text string, not a byte string.
  * `decode` reads each element of an array of numbers as cbor::item::get reads it, and gives the same error.
@@ -2785,7 +2910,8 @@ public:
      * @retval too_little_data the input ends inside the item
      * @retval syntax_error a head is not well-formed
      * @retval indefinite_length a head uses indefinite length
-     * @retval nesting_depth_exceeded the item is deeper than the stack of the thread holds
+     * @retval nesting_depth_exceeded the item is deeper than the stack of the thread holds, or a struct that holds
+     * itself is nested more than 1024 times
      * @retval inadmissible_type_for_tag_content a tag has content that its definition does not allow
      * @retval invalid_tag a value under tag 28 or tag 29
      * @retval string_length_exceeded a string is longer than `limits::string_length`, or a text is longer than the N
@@ -3031,18 +3157,26 @@ private:
 
     static std::expected<T, error> read(std::string_view const encoded, T out)
     {
-        detail::heads::decoder<true> d{encoded};
-        if (auto const r = detail::generic::read_generic(d, out); !r) [[unlikely]]
-            return std::unexpected(r.error());
+        error const refused =
+            detail::read_with_new_budget(encoded, [&out](detail::cursor c, detail::budget &work) {
+                detail::generic::decoder x{work};
+                return detail::generic::read_generic(std::move(c), x, out).kind();
+            });
+        if (refused != error{}) [[unlikely]]
+            return std::unexpected(refused);
         return out;
     }
 
     static std::expected<T, error> read(std::string_view const encoded, detail::kept_objects &targets, T out)
     {
         detail::generic::kept_targets objects{targets};
-        detail::generic::object_decoder<detail::generic::kept_targets> d{{encoded}, objects};
-        if (auto const r = detail::generic::read_generic(d, out); !r) [[unlikely]]
-            return std::unexpected(r.error());
+        error const refused =
+            detail::read_with_new_budget(encoded, [&out, &objects](detail::cursor c, detail::budget &work) {
+                detail::generic::object_decoder<detail::generic::kept_targets> x{{work}, objects};
+                return detail::generic::read_generic(std::move(c), x, out).kind();
+            });
+        if (refused != error{}) [[unlikely]]
+            return std::unexpected(refused);
         return out;
     }
 
@@ -3050,8 +3184,14 @@ private:
                                                   T &out)
     {
         detail::generic::shared_values objects{targets, {}, true};
-        detail::generic::object_decoder<detail::generic::shared_values> d{{encoded}, objects};
-        return detail::generic::read_generic(d, out);
+        error const refused =
+            detail::read_with_new_budget(encoded, [&out, &objects](detail::cursor c, detail::budget &work) {
+                detail::generic::object_decoder<detail::generic::shared_values> x{{work}, objects};
+                return detail::generic::read_generic(std::move(c), x, out).kind();
+            });
+        if (refused != error{}) [[unlikely]]
+            return std::unexpected(refused);
+        return {};
     }
 
     static std::expected<owning<T>, error> decode_cycles_with_owner(std::shared_ptr<void const> owner,
