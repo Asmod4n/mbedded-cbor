@@ -5,14 +5,18 @@
 # settings that alternate: the bench as it is; the cold buffer written message by message, as the runs of that
 # day wrote it (FLOOR_FILL); the cold buffer on huge pages (FLOOR_HUGE_PAGES=1); a sample of three times the
 # bytes (FLOOR_SAMPLE_BYTES). If the two ways to write the buffer differ, the cause is what the write leaves in
-# the caches. If the huge pages take the difference between processes away, the
+# the caches. Two more arms run in each setting: the reader of hand with the bound checks (hand_checked), and
+# the reader of hand that takes the lesser of a string length and the bytes left with no branch (hand_clamped).
+# hand_clamped makes no check and reads no byte outside the buffer on a path that the cpu guessed wrong. If it
+# is as fast as hand_checked on the cold row and hand is slower, the cost of hand is the reads outside the
+# buffer on such paths. If the huge pages take the difference between processes away, the
 # cause is the walk of the page tables for the 4 KiB pages of the cold buffer. If the longer sample takes it
 # away, the sample was too short. The hot row of each process is the control for the frequency of the cpu.
 # Holds /tmp/claude-0/bench.lock and reads the gate as run.sh does. Writes
 # bench/results/floor-diagnosis-<UTC time>.json. usage: diagnose.sh
 set -eu -o pipefail
 EXPERIMENT_SECONDS=300
-PROCESSES=${FLOOR_PROCESSES:-30}
+PROCESSES=${FLOOR_PROCESSES:-20}
 GATE_SECONDS=5
 GATE_MOST_BUSY_PERCENT=10
 SAMPLES=30
@@ -53,6 +57,10 @@ set -eu
 . /cmake/warnings.sh
 flags="-std=c++26 -O2 -march=x86-64-v4 -DNDEBUG -falign-functions=64 -falign-loops=64 -fPIE -pie"
 g++-16 $flags $(warnings_for g++-16) -DARM_HAND -DARM_NAME="\"hand\"" /floor/floor.cpp -lbenchmark -lpthread -o /run-dir/hand &
+g++-16 $flags $(warnings_for g++-16) -DARM_HAND_CHECKED -DARM_NAME="\"hand_checked\"" /floor/floor.cpp -lbenchmark -lpthread -o /run-dir/hand_checked &
+g++-16 $flags $(warnings_for g++-16) -DARM_HAND_CLAMPED -DARM_NAME="\"hand_clamped\"" /floor/floor.cpp -lbenchmark -lpthread -o /run-dir/hand_clamped &
+wait -n
+wait -n
 g++-16 $flags $(warnings_for g++-16) -DARM_LIBRARY -DARM_NAME="\"before\"" -I/run-dir/before/include /floor/floor.cpp \
 	-lbenchmark -lpthread -o /run-dir/before.bin &
 wait -n
@@ -64,7 +72,7 @@ read -r _ u n s i w q sq st0 rest < /proc/stat
 t0=$((u + n + s + i + w + q + sq + st0))
 for process in $(seq "$PROCESSES"); do
 	for setting in as_it_is message_by_message huge_pages long_sample; do
-		for arm in hand before; do
+		for arm in hand hand_checked hand_clamped before; do
 			binary=/run-dir/$arm
 			[ "$arm" = before ] && binary=/run-dir/before.bin
 			huge=0
@@ -91,7 +99,7 @@ run, result, commit, stamp = sys.argv[1:5]
 QUARTILES = 4
 cells = {}
 for setting in ("as_it_is", "message_by_message", "huge_pages", "long_sample"):
-    for arm in ("hand", "before"):
+    for arm in ("hand", "hand_checked", "hand_clamped", "before"):
         for row in ("cold", "hot"):
             medians, huge = [], []
             for f in sorted(glob.glob(os.path.join(run, "%s.%s.*.json" % (setting, arm)))):
@@ -112,7 +120,9 @@ json.dump({
     "name": "floor-diagnosis", "time": stamp, "commit": commit,
     "bench": ["bench/floor/floor.cpp", "bench/floor/diagnose.sh"],
     "what": "the rows cold and hot of heads on bench/docs/tweet.cbor (2176 bytes), for the reader with no check of "
-            "floor.cpp (hand) and for cbor::item_size of commit 200bd3b0 (before); each process gives the median of "
+            "floor.cpp (hand), for that reader with the bound checks (hand_checked), for that reader with a string "
+            "length that is clamped to the bytes left with no branch (hand_clamped) and for cbor::item_size of "
+            "commit 200bd3b0 (before); each process gives the median of "
             "its 30 samples, in ns per message",
     "how": "g++-16; four settings alternate, process after process: as_it_is (a sample reads 1 MiB of copies, the "
            "cold buffer of two level three caches lies on pages of 4 KiB and is written by copies that double "

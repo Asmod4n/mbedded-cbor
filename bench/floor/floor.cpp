@@ -1,7 +1,8 @@
 // Measures two kinds of work on a CBOR message: "heads" reads every head of the message, "skip" gives the
 // size of the item that the message is. One build holds one arm: the library (cbor::item_size), a reader
 // written here with no check (hand), the same reader with the bound checks of a safe reader (hand_checked),
-// the reader with no check that loads eight bytes for an argument of each size (hand_wide), or TinyCBOR. The
+// the reader with no check that loads eight bytes for an argument of each size (hand_wide), the reader with no
+// check that takes the lesser of a string length and the bytes left, with no branch (hand_clamped), or TinyCBOR. The
 // environment gives the directory of the messages (FLOOR_DOCS), the bytes of the level three cache
 // (FLOOR_LEVEL_THREE_BYTES), the samples of a row (FLOOR_SAMPLES) and the mode (FLOOR_MODE). The mode "check"
 // prints the count and the CRC32C of the heads that the arm read, and the result of a cut message. The mode
@@ -18,7 +19,7 @@
 #include <cbor/item_size.hpp>
 #elif defined(ARM_TINYCBOR)
 #include <tinycbor/cbor.h>
-#elif !defined(ARM_HAND) && !defined(ARM_HAND_CHECKED) && !defined(ARM_HAND_WIDE)
+#elif !defined(ARM_HAND) && !defined(ARM_HAND_CHECKED) && !defined(ARM_HAND_WIDE) && !defined(ARM_HAND_CLAMPED)
 #error "one of ARM_LIBRARY, ARM_HAND, ARM_HAND_CHECKED, ARM_HAND_WIDE, ARM_TINYCBOR names the arm"
 #endif
 
@@ -113,12 +114,18 @@ struct item_read {
     std::size_t size;
 };
 
-#if defined(ARM_HAND) || defined(ARM_HAND_CHECKED) || defined(ARM_HAND_WIDE)
+#if defined(ARM_HAND) || defined(ARM_HAND_CHECKED) || defined(ARM_HAND_WIDE) || defined(ARM_HAND_CLAMPED)
 
 #if defined(ARM_HAND_CHECKED)
 constexpr bool checked = true;
 #else
 constexpr bool checked = false;
+#endif
+
+#if defined(ARM_HAND_CLAMPED)
+constexpr bool clamped = true;
+#else
+constexpr bool clamped = false;
 #endif
 
 constexpr unsigned additional_information_bits = 5;
@@ -213,7 +220,7 @@ template <class Heads>
         if (h.major == major_byte_string || h.major == major_text_string) {
             if (checked && h.argument > rest.size()) [[unlikely]]
                 return {};
-            rest.remove_prefix(h.argument);
+            rest.remove_prefix(clamped ? std::min<std::uint64_t>(h.argument, rest.size()) : h.argument);
         } else if (h.major == major_array || h.major == major_map) {
             unsigned const doubling = h.major == major_map ? data_items_per_pair_exponent : 0;
             if (checked && (h.argument > rest.size() >> doubling ||
