@@ -1,0 +1,3 @@
+# The headers that read memory only through core.hpp. Each step of the rewrite adds its header.
+include/cbor/item_size.hpp
+include/cbor/sequence.hpp

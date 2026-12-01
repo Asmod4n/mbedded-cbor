@@ -1,0 +1,2 @@
+# The list of ported headers of the planted faults. Only run.sh reads it.
+test/allow_list/planted.hpp
