@@ -1,0 +1,59 @@
+an argument of one byte is taken by a second comparison and an exact load; an argument of two, four or eight bytes by the wide load and a shift by 64 minus the bits of the argument; only the head with one byte is checked for a reserved simple value
+--- a/include/cbor/core.hpp
++++ b/include/cbor/core.hpp
+@@ -315,6 +315,8 @@
+     static constexpr std::uint64_t simple_value_one_byte_min = 32;
+     static constexpr std::size_t initial_byte_size = 1;
+     static constexpr std::size_t widest_size = initial_byte_size + sizeof(std::uint64_t);
++    static constexpr unsigned two_byte_argument_bits = std::numeric_limits<std::uint16_t>::digits;
++    static constexpr unsigned eight_byte_argument_bits = std::numeric_limits<std::uint64_t>::digits;
+ 
+     std::uint64_t argument;
+     std::uint8_t initial;
+@@ -355,8 +357,6 @@
+ [[nodiscard, gnu::always_inline]] constexpr std::uint64_t read_argument_near_end(cursor const &c,
+                                                                               unsigned const info) noexcept
+ {
+-    if (info == head::one_byte_argument)
+-        return read_argument_near_end<std::uint8_t>(c);
+     if (info == head::two_byte_argument)
+         return read_argument_near_end<std::uint16_t>(c);
+     if (info == head::four_byte_argument)
+@@ -373,23 +373,29 @@
+     unsigned const info = initial & head::additional_information_mask;
+     if (info < head::one_byte_argument)
+         return {std::move(c).skip(head::initial_byte_size), head{info, initial}};
++    if (info == head::one_byte_argument) {
++        auto [rest, exact] = std::move(c).take<head::initial_byte_size + sizeof(std::uint8_t)>();
++        if (!rest) [[unlikely]]
++            return {std::move(rest), head{}};
++        head const h{exact.part<head::initial_byte_size, sizeof(std::uint8_t)>().big_endian<std::uint8_t>(), initial};
++        if (h.is_reserved_simple_value()) [[unlikely]]
++            return {refuse_head(initial), head{}};
++        return {std::move(rest), h};
++    }
+     if (info > head::eight_byte_argument) [[unlikely]]
+         return {refuse_head(initial), head{}};
+-    std::size_t const argument_size = std::size_t{1} << (info - head::one_byte_argument);
+-    unsigned const unused_bits = bits_per_byte * static_cast<unsigned>(sizeof(std::uint64_t) - argument_size);
++    unsigned const argument_bits = head::two_byte_argument_bits << (info - head::two_byte_argument);
+     fixed<head::widest_size> wide;
+     std::uint64_t argument;
+     if (c.peek(wide)) [[likely]]
+-        argument = wide.part<head::initial_byte_size, sizeof(std::uint64_t)>().big_endian<std::uint64_t>() >> unused_bits;
++        argument = wide.part<head::initial_byte_size, sizeof(std::uint64_t)>().big_endian<std::uint64_t>() >>
++                   (head::eight_byte_argument_bits - argument_bits);
+     else
+         argument = read_argument_near_end(c, info);
+-    head const h{argument, initial};
+-    cursor rest = std::move(c).skip(head::initial_byte_size + argument_size);
++    cursor rest = std::move(c).skip(head::initial_byte_size + argument_bits / bits_per_byte);
+     if (!rest) [[unlikely]]
+         return {std::move(rest), head{}};
+-    if (h.is_reserved_simple_value()) [[unlikely]]
+-        return {refuse_head(initial), head{}};
+-    return {std::move(rest), h};
++    return {std::move(rest), head{argument, initial}};
+ }
+ 
+ static_assert(sizeof(cursor) == 2 * sizeof(std::byte const *) && std::is_trivially_copyable_v<cursor> &&

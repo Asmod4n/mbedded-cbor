@@ -24,7 +24,7 @@ case $arm_set in
 final_small) arms=$final_arms; inputs="bytes01|bytes08|bytes16|cwt|deep|senml|tweet" ;;
 final_large) arms=$final_arms; inputs="floats|floats64|ints|records|strings|twitter" ;;
 widths)
-	arms="core core_again hand hand_checked form_comparisons form_one_byte form_one_and_eight form_low_bits"
+	arms="core core_again hand hand_checked form_comparisons form_one_byte form_one_and_eight form_one_byte_lean"
 	inputs="tweet|deep|records|ints|strings|floats" ;;
 calls)
 	arms="core core_again hand hand_checked form_inline form_not_constexpr"

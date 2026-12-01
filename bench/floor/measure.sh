@@ -57,7 +57,7 @@ build() {
 	for arm in $arms; do
 		FLOOR_MODE=check "$out/bin/$arm" > "$out/check.$arm" || { echo "the check of $arm failed" >&2; cat "$out/check.$arm" >&2; exit 1; }
 		objdump -d -C --no-show-raw-insn "$out/bin/$arm" |
-			awk '/^[0-9a-f]+ <.*(read_every_head|skip_every_item|skip_item|cbor_value_advance|not_inlined|read_head_near_end)/,/^$/' > "$out/asm/$arm.txt"
+			awk '/^[0-9a-f]+ <.*(read_every_head|skip_every_item|skip_item|cbor_value_advance|read_with_new_budget|item_size)/,/^$/' > "$out/asm/$arm.txt"
 		{
 			echo "binary $arm"
 			readelf -h "$out/bin/$arm" | grep 'Type:' | tr -s ' '
