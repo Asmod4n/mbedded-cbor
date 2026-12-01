@@ -1,5 +1,6 @@
 #include "reference.hpp"
 #include "owned_copy.hpp"
+#include "small_stack.hpp"
 #include <cbor/diagnostic_notation.hpp>
 #include <cbor/sequence.hpp>
 #include <cbor/structs.hpp>
@@ -8,6 +9,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -386,3 +388,22 @@ TEST_CASE("self-described CBOR: structs does not read through tag 55799 in a big
     CHECK_EQ(through.error(), text.error());
 }
 
+// structs::decode reads through a row of tags 55799 in a loop, and not by one call for each tag. The row has more
+// tags than the small stack holds frames. A read that calls itself for each tag ends the process there, in a build
+// that does not turn the last call of a function into a jump.
+TEST_CASE("self-described CBOR: structs reads a number through more tags 55799 than a small stack holds frames")
+{
+    auto const one = cbor::diag2cbor("55799(7)");
+    REQUIRE(one.has_value());
+    std::string_view const tag_head = std::string_view(*one).substr(0, one->size() - 1);
+    std::string bytes;
+    for (std::size_t i = 0; i < test::levels_beyond_small_stack; ++i)
+        bytes += tag_head;
+    bytes += one->back();
+    std::optional<std::uint64_t> read;
+    test::run_on_small_stack([&bytes, &read] {
+        if (auto const r = cbor::structs<std::uint64_t>::decode(std::string(bytes)))
+            read = **r;
+    });
+    CHECK_EQ(read, 7u);
+}

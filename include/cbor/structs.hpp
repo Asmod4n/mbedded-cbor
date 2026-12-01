@@ -760,12 +760,13 @@ class basic_generic
     template <class D, class U>
     static std::expected<void, error> read_generic(D &d, U &out)
     {
-        auto const h = d.decode_head();
+        auto h = d.decode_head();
+        while (h && h->major == major_type::tag && detail::validity::is_self_described_cbor_tag(h->argument))
+            [[unlikely]]
+            h = d.decode_head();
         if (!h) [[unlikely]]
             return std::unexpected(h.error());
         if (h->major == major_type::tag) [[unlikely]] {
-            if (detail::validity::is_self_described_cbor_tag(h->argument))
-                return read_generic(d, out);
             if constexpr (reads_shared_values<D>) {
                 if (h->argument == std::to_underlying(rfc8949::tag_number::shareable))
                     return read_shareable(d, out);
