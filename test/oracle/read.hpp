@@ -739,9 +739,9 @@ oracle::value_reading read_schema_accessors(std::string_view const encoded)
                 }
             }
         }
-        return {0, text, false};
+        return {0, text, false, {}};
     } catch (std::exception const &) {
-        return {0, {}, true};
+        return {0, {}, true, {}};
     }
 }
 
