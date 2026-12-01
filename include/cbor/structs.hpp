@@ -701,8 +701,8 @@ class basic_generic
     decode_head_through_self_described_cbor(cursor c) noexcept
     {
         taken<detail::heads::head> read = decode_head(std::move(c));
-        while (read.rest && read.value.major == major_type::tag &&
-               detail::validity::is_self_described_cbor_tag(read.value.argument)) [[unlikely]]
+        while (read.value.major == major_type::tag && detail::validity::is_self_described_cbor_tag(read.value.argument))
+            [[unlikely]]
             read = decode_head(std::move(read.rest));
         return read;
     }
