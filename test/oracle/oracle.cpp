@@ -2,8 +2,13 @@
 // cbor::item_size and cbor::sequence of this tree and of commit 200bd3b0. Both succeed with equal sizes and
 // counts, or both fail with an error of the same class. A difference that is meant stands in
 // is_a_known_difference with its reason. The program prints each other difference and fails.
+// Reads every whole file with every kind of read of read.hpp too: the decode of cbor::structs and of cbor::schema
+// into a C++ value. Both libraries give the same error, or values that the encoder writes as the same bytes. A file
+// of the corpus is seldom a message of a kind, so the program also reads the message that the encoder wrote for
+// each kind, whole, cut at each length, and with each byte changed in several ways.
 #include "read.hpp"
 
+#include <array>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -54,7 +59,67 @@ struct counts {
     std::size_t both_failed;
     std::size_t other_error_of_one_class;
     std::size_t differences;
+    std::size_t value_inputs;
+    std::size_t both_gave_a_value;
+    std::size_t both_gave_an_error;
+    std::size_t value_differences;
 };
+
+// The changes of one byte of a message: the next value, the other major type, the other half of the additional
+// information, and the byte with every bit set. They turn a head into another head, a length into a longer one
+// and a value into a break code.
+constexpr std::array<unsigned char, 3> changes_by_xor{0x01, 0x20, 0x80};
+constexpr char every_bit_set = '\xff';
+
+void compare_values_of_kind(std::size_t const kind, std::string_view const name, std::string_view const encoded,
+                            counts &seen)
+{
+    ++seen.value_inputs;
+    oracle::value_reading const now = kinds_of_read.at(kind).read(encoded);
+    oracle::value_reading const before = oracle::value_of_200bd3b0(kind, encoded);
+    if (now == before && !now.threw) {
+        seen.both_gave_a_value += now.error == 0;
+        seen.both_gave_an_error += now.error != 0;
+        return;
+    }
+    ++seen.value_differences;
+    std::println("DIFFERENCE {} of {} bytes read as {}: now error {} written {} bytes threw {}, before error {} "
+                 "written {} bytes threw {}",
+                 name, encoded.size(), kinds_of_read.at(kind).name, now.error, now.written.size(), now.threw,
+                 before.error, before.written.size(), before.threw);
+}
+
+void compare_values(std::string_view const name, std::string_view const encoded, counts &seen)
+{
+    for (std::size_t kind = 0; kind < kinds_of_read.size(); ++kind)
+        compare_values_of_kind(kind, name, encoded, seen);
+}
+
+void compare_the_message_of_each_kind(counts &seen)
+{
+    for (std::size_t kind = 0; kind < kinds_of_read.size(); ++kind) {
+        std::string const message = kinds_of_read.at(kind).message();
+        std::string_view const name = kinds_of_read.at(kind).name;
+        compare_values_of_kind(kind, name, message, seen);
+        // A message that its own kind does not read would leave the cuts and the changes with nothing to compare.
+        if (kinds_of_read.at(kind).read(message).written != message) {
+            ++seen.value_differences;
+            std::println("DIFFERENCE the message of {} does not read to the value that wrote it", name);
+        }
+        for (std::size_t length = 0; length < message.size(); ++length)
+            compare_values_of_kind(kind, name, message.substr(0, length), seen);
+        for (std::size_t at = 0; at < message.size(); ++at) {
+            for (unsigned char const change : changes_by_xor) {
+                std::string changed = message;
+                changed.at(at) = static_cast<char>(static_cast<unsigned char>(changed.at(at)) ^ change);
+                compare_values_of_kind(kind, name, changed, seen);
+            }
+            std::string changed = message;
+            changed.at(at) = every_bit_set;
+            compare_values_of_kind(kind, name, changed, seen);
+        }
+    }
+}
 
 void compare(std::string_view const name, std::size_t const length, std::string_view const encoded, counts &seen)
 {
@@ -98,6 +163,7 @@ int main(int const argc, char const *const *const argv)
             std::string const name = entry.path().filename().string();
             ++files;
             compare(name, whole.size(), whole, seen);
+            compare_values(name, whole, seen);
             for (std::size_t length = 0; length < whole.size() && length <= longest_cut; ++length) {
                 // The cut has its own buffer of the exact size, so the sanitizer sees a read past it.
                 std::string const cut = whole.substr(0, length);
@@ -105,9 +171,14 @@ int main(int const argc, char const *const *const argv)
             }
         }
     }
+    compare_the_message_of_each_kind(seen);
     std::println("oracle: {} files, {} inputs, both read {}, both failed {}, another error of one class {}, "
                  "differences {}",
                  files, seen.inputs, seen.both_read, seen.both_failed, seen.other_error_of_one_class,
                  seen.differences);
-    return files != 0 && seen.differences == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+    std::println("oracle of values: {} kinds of read, {} inputs, both gave a value {}, both gave an error {}, "
+                 "differences {}",
+                 kinds_of_read.size(), seen.value_inputs, seen.both_gave_a_value, seen.both_gave_an_error,
+                 seen.value_differences);
+    return files != 0 && seen.differences == 0 && seen.value_differences == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
