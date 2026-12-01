@@ -592,9 +592,17 @@ private:
     }
 
 public:
-    static std::string_view self_described_cbor_content(std::string_view const encoded) noexcept
+    [[gnu::always_inline]] static std::string_view self_described_cbor_content(std::string_view const encoded) noexcept
     {
-        return read_with_new_budget(encoded, [](cursor c, budget &) noexcept {
+        return read_with_new_budget(encoded, [encoded] [[gnu::always_inline]] (cursor c, budget &) noexcept {
+            fixed<head::initial_byte_size> first;
+            if (!c.peek(first)) [[unlikely]]
+                return encoded;
+            constexpr unsigned tag = std::to_underlying(major_type::tag);
+            std::uint8_t const initial = std::to_integer<std::uint8_t>(first.template byte<0>());
+            if (initial < head::of(tag, head::two_byte_argument, 0).initial ||
+                initial > head::of(tag, head::eight_byte_argument, 0).initial) [[likely]]
+                return encoded;
             std::size_t tag_size = 0;
             if (starts_with_self_described_cbor_tag<std::uint16_t>(c, head::two_byte_argument))
                 tag_size = head::initial_byte_size + sizeof(std::uint16_t);
