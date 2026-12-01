@@ -481,5 +481,4 @@ inline const std::array kinds_of_read{
                          {a_vehicle()}, {{3, "three"}}, {}, {}, "", oracle_types::sedan{{"maker"}, 4}, 2.5});
                  }},
 };
-
 }

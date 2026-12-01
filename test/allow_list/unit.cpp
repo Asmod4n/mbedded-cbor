@@ -30,7 +30,8 @@ namespace
 
 std::size_t every_public_form_of_an_item(cbor::item const node)
 {
-    std::size_t sizes = std::to_underlying(node.type()) + node.additional_information() + (node == node ? 1 : 0);
+    std::size_t sizes =
+        std::to_underlying(node.type()) + node.additional_information() + (node == node ? 1 : 0);
     sizes += static_cast<std::size_t>(node.get<std::uint64_t>().value_or(0));
     sizes += static_cast<std::size_t>(node.get<std::int8_t>().value_or(0));
     sizes += static_cast<std::size_t>(node.get<cbor::uint128>().value_or(0));
@@ -76,8 +77,9 @@ std::size_t every_public_form_of_the_ported_headers(std::string_view const encod
             item++;
         }
     }
-    for (auto const &tree : {cbor::decode(encoded), cbor::decode(std::as_bytes(std::span(encoded))),
-                             cbor::decode_cycles(encoded), cbor::decode_cycles(std::as_bytes(std::span(encoded)))}) {
+    for (auto const &tree :
+         {cbor::decode(encoded), cbor::decode(std::as_bytes(std::span(encoded))),
+          cbor::decode_cycles(encoded), cbor::decode_cycles(std::as_bytes(std::span(encoded)))}) {
         if (!tree)
             continue;
         sizes += every_public_form_of_an_item(**tree);

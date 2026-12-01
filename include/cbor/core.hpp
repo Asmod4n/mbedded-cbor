@@ -135,12 +135,14 @@ public:
 
     [[nodiscard]] constexpr bool big_endian(std::uint64_t &out) const noexcept
     {
-        std::byte const *const significant = std::find_if(first, last, [](std::byte const b) { return b != std::byte{}; });
+        std::byte const *const significant =
+            std::find_if(first, last, [](std::byte const b) { return b != std::byte{}; });
         if (static_cast<std::size_t>(last - significant) > sizeof(std::uint64_t)) [[unlikely]]
             return false;
         out = 0;
-        std::for_each(significant, last,
-                      [&out](std::byte const b) { out = out << bits_per_byte | std::to_integer<std::uint64_t>(b); });
+        std::for_each(significant, last, [&out](std::byte const b) {
+            out = out << bits_per_byte | std::to_integer<std::uint64_t>(b);
+        });
         return true;
     }
 

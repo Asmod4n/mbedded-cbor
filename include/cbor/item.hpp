@@ -7,8 +7,8 @@
 #pragma once
 
 #include <bit>
-#include <cstddef>
 #include <concepts>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -482,9 +482,9 @@ private:
         cbor::type const t = type();
         if (t != cbor::type::unsigned_bignum && t != cbor::type::negative_bignum) [[unlikely]]
             return std::unexpected(error::incorrect_type);
-        if (error const c =
-                detail::validity::check_tag_content(node().m_value, detail::heads::major_type_of(content().type()))
-                    .error_or(error{});
+        if (error const c = detail::validity::check_tag_content(
+                                node().m_value, detail::heads::major_type_of(content().type()))
+                                .error_or(error{});
             c != error{}) [[unlikely]]
             return std::unexpected(c);
         return std::unexpected(error::number_out_of_range);

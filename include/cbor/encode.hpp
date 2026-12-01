@@ -573,7 +573,8 @@ inline detail::encoding::head_parts detail::encoding::head_of(item const node, c
     case cbor::type::single_float:
     case cbor::type::double_float:
         return {major_type::simple, info,
-                detail::ieee754::encode_float(static_cast<rfc8949::simple_information>(info), std::bit_cast<double>(node.node().m_value))};
+                detail::ieee754::encode_float(static_cast<rfc8949::simple_information>(info),
+                                              std::bit_cast<double>(node.node().m_value))};
     }
     return {major_type::simple, info, info};
 }
@@ -682,10 +683,11 @@ std::expected<void, error> detail::encoding::encode_items(binary_writer<Writer> 
                     if (length <= short_copy && detail::validity::bytes_fit(short_copy, padded.size()) &&
                         n.m_value <= padded.size() - short_copy)
                         written = out.encode_short_payload(
-                            padded.subspan(static_cast<std::size_t>(n.m_value)).template first<short_copy>(), length);
+                            padded.subspan(static_cast<std::size_t>(n.m_value)).template first<short_copy>(),
+                            length);
                     else
-                        written = out.encode_payload(std::span<char const>(
-                            detail::validity::checked_substr(root.owner->text, static_cast<std::size_t>(n.m_value), length)));
+                        written = out.encode_payload(std::span<char const>(detail::validity::checked_substr(
+                            root.owner->text, static_cast<std::size_t>(n.m_value), length)));
                 }
                 break;
             }

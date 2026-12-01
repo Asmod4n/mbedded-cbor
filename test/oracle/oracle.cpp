@@ -62,11 +62,11 @@ bool is_a_known_difference(std::string_view, oracle::reading const &, oracle::re
     return false;
 }
 
-// The differences of a decode that are meant. One exists. The decoder of commit 200bd3b0 counted the content of
-// a tag as an item to come and did not compare the count with the bytes left; cbor::item_size of that commit did
-// compare. The read core keeps the count of the items to come under the bytes left for every head. So an input
-// that holds more open items than bytes after a tag, and a second fault after that tag, gave the second fault
-// before, and gives too_little_data now. Such an input never gave a value.
+// The differences of a decode that are meant. One exists. The decoder of commit 200bd3b0 counted the content
+// of a tag as an item to come and did not compare the count with the bytes left; cbor::item_size of that
+// commit did compare. The read core keeps the count of the items to come under the bytes left for every head.
+// So an input that holds more open items than bytes after a tag, and a second fault after that tag, gave the
+// second fault before, and gives too_little_data now. Such an input never gave a value.
 bool is_a_known_difference(oracle::tree_reading const &now, oracle::tree_reading const &before)
 {
     return !now.threw && !before.threw && now.error == static_cast<int>(cbor::error::too_little_data) &&
@@ -143,7 +143,8 @@ void compare_the_message_of_each_kind(counts &seen)
     }
 }
 
-void compare_text(std::string_view const name, std::size_t const length, std::string_view const text, counts &seen)
+void compare_text(std::string_view const name, std::size_t const length, std::string_view const text,
+                  counts &seen)
 {
     ++seen.texts;
     oracle::tree_reading const now = read_parse_edn(text);
@@ -151,11 +152,12 @@ void compare_text(std::string_view const name, std::size_t const length, std::st
     if (now == before && !now.threw)
         return;
     ++seen.differences;
-    std::println("DIFFERENCE {} text cut at {}: parse_edn of {:?} now error {} threw {} text {:?}, before error {} "
-                 "threw {} text {:?}, the bytes of encode are {}",
-                 name, length, text.substr(0, longest_text_shown), now.error, now.threw,
-                 now.edn.substr(0, longest_text_shown), before.error, before.threw,
-                 before.edn.substr(0, longest_text_shown), now.encoded == before.encoded ? "equal" : "not equal");
+    std::println(
+        "DIFFERENCE {} text cut at {}: parse_edn of {:?} now error {} threw {} text {:?}, before error {} "
+        "threw {} text {:?}, the bytes of encode are {}",
+        name, length, text.substr(0, longest_text_shown), now.error, now.threw,
+        now.edn.substr(0, longest_text_shown), before.error, before.threw,
+        before.edn.substr(0, longest_text_shown), now.encoded == before.encoded ? "equal" : "not equal");
 }
 
 void compare_texts_of(std::string_view const name, std::string_view const encoded, counts &seen)
@@ -196,13 +198,14 @@ void compare(std::string_view const name, std::size_t const length, std::string_
             continue;
         }
         same_trees = false;
-        std::println("DIFFERENCE {} cut at {}: {} now error {} threw {} edn error {} encode error {} text {:?}, "
-                     "before error {} threw {} edn error {} encode error {} text {:?}, the bytes of encode are {}",
-                     name, length, cycles ? "decode_cycles" : "decode", tree_now.error, tree_now.threw,
-                     tree_now.error_of_edn, tree_now.error_of_encode, tree_now.edn.substr(0, longest_text_shown),
-                     tree_before.error, tree_before.threw, tree_before.error_of_edn, tree_before.error_of_encode,
-                     tree_before.edn.substr(0, longest_text_shown),
-                     tree_now.encoded == tree_before.encoded ? "equal" : "not equal");
+        std::println(
+            "DIFFERENCE {} cut at {}: {} now error {} threw {} edn error {} encode error {} text {:?}, "
+            "before error {} threw {} edn error {} encode error {} text {:?}, the bytes of encode are {}",
+            name, length, cycles ? "decode_cycles" : "decode", tree_now.error, tree_now.threw,
+            tree_now.error_of_edn, tree_now.error_of_encode, tree_now.edn.substr(0, longest_text_shown),
+            tree_before.error, tree_before.threw, tree_before.error_of_edn, tree_before.error_of_encode,
+            tree_before.edn.substr(0, longest_text_shown),
+            tree_now.encoded == tree_before.encoded ? "equal" : "not equal");
     }
     if (!same_trees) {
         ++seen.differences;

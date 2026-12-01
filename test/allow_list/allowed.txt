@@ -949,6 +949,7 @@ member	const padded_string	operator basic_string_view
 # decode.hpp and item.hpp, code from before the core: the block of the nodes of a tree, the open containers of the
 # decoder, its marks and its links. The decoder and an item reach a node by its index, with no comparison. The
 # layout of the tree is open, and these entries go when the tree hands out its nodes after a comparison.
+construct	const_iterator		void (const __normal_iterator<cbor::detail::dom::decoder::open_mark *, std::vector<cbor::detail::dom::decoder::open_mark, std::allocator<cbor::detail::dom::decoder::open_mark>>> &) noexcept
 construct	std::span<const frame>		void (std::vector<cbor::detail::dom::decoder::frame> &) noexcept(noexcept(ranges::data(__range)) && noexcept(ranges::size(__range)))
 construct	std::span<const node>		void (const span<cbor::detail::dom::node, 18446744073709551615UL> &) noexcept
 construct	std::span<node>		void (const span<cbor::detail::dom::node> &) noexcept
@@ -963,13 +964,13 @@ construct	std::vector<open_mark>		void () noexcept
 construct	std::vector<tree::link>		void () noexcept
 construct	std::vector<tree::link>		void (vector<cbor::detail::tree::link> &&) noexcept
 function		back_inserter	back_insert_iterator<std::vector<cbor::detail::dom::decoder::embedded_item, std::allocator<cbor::detail::dom::decoder::embedded_item>>> (std::vector<cbor::detail::dom::decoder::embedded_item> &)
-function		erase_if	typename std::vector<cbor::detail::dom::decoder::open_mark, std::allocator<cbor::detail::dom::decoder::open_mark>>::size_type (std::vector<cbor::detail::dom::decoder::open_mark, std::allocator<cbor::detail::dom::decoder::open_mark>> &, (lambda at include/cbor/decode.hpp:259:37))
 function		move	typename std::remove_reference<cbor::detail::dom::decoder::embedded_item &>::type &&(cbor::detail::dom::decoder::embedded_item &) noexcept
 function		move	typename std::remove_reference<cbor::detail::dom::value_block &>::type &&(cbor::detail::dom::value_block &) noexcept
 function		move	typename std::remove_reference<std::vector<cbor::detail::tree::link, std::allocator<cbor::detail::tree::link>> &>::type &&(std::vector<cbor::detail::tree::link> &) noexcept
 function		operator()	borrowed_iterator_t<const std::vector<cbor::detail::tree::link, std::allocator<cbor::detail::tree::link>> &> (const std::vector<cbor::detail::tree::link> &, const unsigned long &, std::ranges::less, unsigned long cbor::detail::tree::link::*) const
 function		operator()	borrowed_iterator_t<std::vector<cbor::detail::dom::decoder::open_mark, std::allocator<cbor::detail::dom::decoder::open_mark>> &> (std::vector<cbor::detail::dom::decoder::open_mark> &, const unsigned long &, std::ranges::less, unsigned long cbor::detail::dom::decoder::open_mark::*) const
 function		operator()	borrowed_iterator_t<std::vector<cbor::detail::tree::link, std::allocator<cbor::detail::tree::link>> &> (std::vector<cbor::detail::tree::link> &, std::ranges::less, unsigned long cbor::detail::tree::link::*) const
+function		operator()	borrowed_subrange_t<std::vector<cbor::detail::dom::decoder::open_mark, std::allocator<cbor::detail::dom::decoder::open_mark>> &> (std::vector<cbor::detail::dom::decoder::open_mark> &, const unsigned long &, unsigned long cbor::detail::dom::decoder::open_mark::*) const
 function		operator()	copy_result<borrowed_iterator_t<std::span<cbor::detail::dom::node, 18446744073709551615>>, __gnu_cxx::__normal_iterator<cbor::detail::dom::node *, std::vector<cbor::detail::dom::node, std::allocator<cbor::detail::dom::node>>>> (std::span<cbor::detail::dom::node> &&, __gnu_cxx::__normal_iterator<cbor::detail::dom::node *, std::vector<cbor::detail::dom::node>>) const
 function		operator()	move_result<borrowed_iterator_t<std::ranges::reverse_view<std::ranges::ref_view<std::vector<cbor::detail::dom::decoder::embedded_item, std::allocator<cbor::detail::dom::decoder::embedded_item>>>>>, std::back_insert_iterator<std::vector<cbor::detail::dom::decoder::embedded_item, std::allocator<cbor::detail::dom::decoder::embedded_item>>>> (std::ranges::reverse_view<std::ranges::ref_view<std::vector<cbor::detail::dom::decoder::embedded_item>>> &&, std::back_insert_iterator<std::vector<cbor::detail::dom::decoder::embedded_item>>) const
 function		operator++	__normal_iterator<const cbor::detail::dom::decoder::frame *, std::span<const cbor::detail::dom::decoder::frame>::__iter_tag> &() noexcept
@@ -978,6 +979,8 @@ function		operator==	bool (const __normal_iterator<cbor::detail::dom::decoder::o
 function		operator==	bool (const __normal_iterator<const cbor::detail::dom::decoder::frame *, std::span<const cbor::detail::dom::decoder::frame>::__iter_tag> &, const __normal_iterator<const cbor::detail::dom::decoder::frame *, std::span<const cbor::detail::dom::decoder::frame>::__iter_tag> &) noexcept(noexcept(__lhs.base() == __rhs.base()))
 function		operator==	bool (const __normal_iterator<const cbor::detail::tree::link *, std::vector<cbor::detail::tree::link>> &, const __normal_iterator<const cbor::detail::tree::link *, std::vector<cbor::detail::tree::link>> &) noexcept(noexcept(__lhs.base() == __rhs.base()))
 function		operator|	reverse_view<views::all_t<std::vector<cbor::detail::dom::decoder::embedded_item, std::allocator<cbor::detail::dom::decoder::embedded_item>> &>> (std::vector<cbor::detail::dom::decoder::embedded_item> &, const std::ranges::views::_Reverse &)
+member	const borrowed_subrange_t<std::vector<cbor::detail::dom::decoder::open_mark, std::allocator<cbor::detail::dom::decoder::open_mark>> &>	begin	
+member	const borrowed_subrange_t<std::vector<cbor::detail::dom::decoder::open_mark, std::allocator<cbor::detail::dom::decoder::open_mark>> &>	end	
 member	const std::span<cbor::detail::dom::node>	first	std::size_t
 member	const std::span<const cbor::detail::dom::node>	subspan	std::size_t, std::size_t
 member	const std::span<const frame>	back	
@@ -1006,10 +1009,10 @@ member	std::vector<node>	operator=	std::vector<node>
 member	std::vector<node>	resize	std::size_t
 member	std::vector<node>	resize	unsigned long
 member	std::vector<open_mark>	end	
+member	std::vector<open_mark>	erase	const_iterator, const_iterator
 member	std::vector<open_mark>	push_back	value_type
 member	std::vector<tree::link>	push_back	value_type
 # decode.hpp and item.hpp: a value that a function returns, and a cast between numbers and enumerations.
-cast	(lambda at include/cbor/decode.hpp:259:37)		(lambda at include/cbor/decode.hpp:259:37)
 cast	T		const std::uint64_t
 cast	__int128		__int128
 cast	array_iterator		array_iterator
@@ -1057,6 +1060,8 @@ construct	std::expected<cbor::typed_array, error>		void (cbor::typed_array &&) n
 construct	std::expected<cbor::typed_array, error>		void (unexpected<cbor::error> &&) noexcept(is_nothrow_constructible_v<cbor::error, cbor::error>)
 construct	std::expected<double, error>		void (double &&) noexcept(is_nothrow_constructible_v<double, double>)
 construct	std::expected<double, error>		void (unexpected<cbor::error> &&) noexcept(is_nothrow_constructible_v<cbor::error, cbor::error>)
+construct	std::expected<owning<item>, error>		void (cbor::owning<cbor::item> &&) noexcept(is_nothrow_constructible_v<cbor::owning<cbor::item>, cbor::owning<cbor::item>>)
+construct	std::expected<owning<item>, error>		void (unexpected<cbor::error> &&) noexcept(is_nothrow_constructible_v<cbor::error, cbor::error>)
 construct	std::expected<range, error>		void (std::ranges::subrange<cbor::item::array_iterator, cbor::item::array_iterator, std::ranges::subrange_kind::sized> &&) noexcept(is_nothrow_constructible_v<std::ranges::subrange<cbor::item::array_iterator, cbor::item::array_iterator, std::ranges::subrange_kind::sized>, std::ranges::subrange<cbor::item::array_iterator, cbor::item::array_iterator, std::ranges::subrange_kind::sized>>)
 construct	std::expected<range, error>		void (std::ranges::subrange<cbor::item::map_iterator, cbor::item::map_iterator, std::ranges::subrange_kind::sized> &&) noexcept(is_nothrow_constructible_v<std::ranges::subrange<cbor::item::map_iterator, cbor::item::map_iterator, std::ranges::subrange_kind::sized>, std::ranges::subrange<cbor::item::map_iterator, cbor::item::map_iterator, std::ranges::subrange_kind::sized>>)
 construct	std::expected<signed char, error>		void (signed char &&) noexcept(is_nothrow_constructible_v<signed char, signed char>)
@@ -1078,18 +1083,23 @@ construct	std::expected<unsigned long, error>		void (unsigned long &&) noexcept(
 construct	std::expected<void, error>		void () noexcept
 construct	std::expected<void, error>		void (unexpected<cbor::error> &&) noexcept(is_nothrow_constructible_v<cbor::error, cbor::error>)
 construct	std::pair<item, item>		void (cbor::item &&, cbor::item &&) noexcept(_S_nothrow_constructible<cbor::item, cbor::item>())
+construct	std::unexpected<cbor::error>		void (cbor::error &) noexcept(is_nothrow_constructible_v<cbor::error, cbor::error &>)
 construct	std::unexpected<cbor::error>		void (const cbor::error &) noexcept(is_nothrow_constructible_v<cbor::error, const cbor::error &>)
 construct	unexpect_t		void (const unexpect_t &) noexcept
+dependent		error	
 dependent		result<T>	
+dependent		std::unexpected	
 function		move	typename std::remove_reference<std::expected<std::ranges::subrange<cbor::item::array_iterator, cbor::item::array_iterator, std::ranges::subrange_kind::sized>, cbor::error> &>::type &&(std::expected<std::ranges::subrange<cbor::item::array_iterator, cbor::item::array_iterator, std::ranges::subrange_kind::sized>, cbor::error> &) noexcept
 function		move	typename std::remove_reference<std::expected<std::ranges::subrange<cbor::item::map_iterator, cbor::item::map_iterator, std::ranges::subrange_kind::sized>, cbor::error> &>::type &&(std::expected<std::ranges::subrange<cbor::item::map_iterator, cbor::item::map_iterator, std::ranges::subrange_kind::sized>, cbor::error> &) noexcept
+function		operator*	std::unique_ptr<cbor::detail::tree> &() & noexcept
 member	const std::expected<index, error>	error	
 member	const std::expected<index, error>	operator bool	
+member	const std::expected<std::unique_ptr<cbor::detail::tree>, cbor::error>	operator bool	
 member	const std::expected<void, cbor::error>	has_value	
 member	const std::expected<void, cbor::error>	operator bool	
 member	const std::expected<void, error>	error	
 member	const std::expected<void, error>	operator bool	
-member	std::expected<std::unique_ptr<tree>, error>	transform	(lambda at include/cbor/decode.hpp:657:9)
+member	std::expected<std::unique_ptr<tree>, error>	error	
 # decode.hpp and item.hpp: functions of the standard library that reach no memory of the input.
 construct	std::unique_ptr<tree>		void (unique_ptr<cbor::detail::tree> &&) noexcept
 construct	typename std::remove_reference<cbor::detail::cursor &>::type		void (cursor &&) noexcept
@@ -1098,7 +1108,6 @@ dependent		decode
 dependent		decode_cycles	
 dependent		resize	
 dependent		to_integer	
-dependent		transform	
 function		bit_cast	double (const unsigned long &) noexcept
 function		bit_cast	unsigned long (const double &) noexcept
 function		cmp_greater_equal	bool (unsigned long, unsigned long) noexcept

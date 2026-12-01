@@ -37,8 +37,8 @@
 #include "padded_string.hpp"
 #include "ref.hpp"
 #include "result.hpp"
-#include "shared.hpp"
 #include "rfc8949.hpp"
+#include "shared.hpp"
 #include "validity.hpp"
 
 namespace cbor
@@ -221,7 +221,8 @@ private:
 
     static error argument_limit_exceeded(head const h) noexcept
     {
-        return validity::check_argument<true>(static_cast<major_type>(h.major()), h.argument).error_or(error{});
+        return validity::check_argument<true>(static_cast<major_type>(h.major()), h.argument)
+            .error_or(error{});
     }
 
     static bool starts_with_definite_byte_string(cursor const &c) noexcept
@@ -255,8 +256,10 @@ private:
 
         void close_marks_of(std::size_t const target)
         {
-            if (!open.empty()) [[unlikely]]
-                std::erase_if(open, [target](open_mark const &m) { return m.target == target; });
+            if (!open.empty()) [[unlikely]] {
+                auto const closed = std::ranges::remove(open, target, &open_mark::target);
+                open.erase(closed.begin(), closed.end());
+            }
         }
 
         void close_marks_of_scalar()
@@ -284,7 +287,8 @@ private:
                     .error_or(error{});
             inadmissible != error{}) [[unlikely]]
             return {cursor::fail(inadmissible), sharedref{}};
-        if (auto const index = value_sharing::check_sharedref_index(h.argument, table.marks); !index) [[unlikely]]
+        if (auto const index = value_sharing::check_sharedref_index(h.argument, table.marks); !index)
+            [[unlikely]]
             return {cursor::fail(h.argument - table.marks < table.marked ? error::sharedref_not_defined
                                                                          : index.error()),
                     sharedref{}};
@@ -320,13 +324,14 @@ private:
 
         static void set_tag(node &x, head const tag, std::size_t const width)
         {
-            x.m_tag = kind::word(width, static_cast<std::uint8_t>(tag.info()), kind::type_extended | kind::extended_tag);
+            x.m_tag = kind::word(width, static_cast<std::uint8_t>(tag.info()),
+                                 kind::type_extended | kind::extended_tag);
             x.m_value = tag.argument;
         }
 
-        [[gnu::noinline]] taken<std::size_t> decode_tagged_byte_string(cursor c, head const tag, std::size_t const val,
-                                                                       std::size_t const at, std::size_t const size,
-                                                                       std::size_t const open_containers)
+        [[gnu::noinline]] taken<std::size_t>
+        decode_tagged_byte_string(cursor c, head const tag, std::size_t const val, std::size_t const at,
+                                  std::size_t const size, std::size_t const open_containers)
         {
             static constexpr std::size_t integer_width = 1;
             static constexpr std::size_t tag_and_content_width = 2;
@@ -349,8 +354,8 @@ private:
                 auto [after, bytes_of_item] = std::move(rest).enter(h.argument);
                 if (!after) [[unlikely]]
                     return {std::move(after), 0};
-                embedded.push_back(
-                    {std::move(bytes_of_item), first, static_cast<std::size_t>(h.argument), val, open_containers + 1});
+                embedded.push_back({std::move(bytes_of_item), first, static_cast<std::size_t>(h.argument),
+                                    val, open_containers + 1});
                 set_tag(v[val], tag, tag_and_content_width);
                 content.m_tag = kind::word(h.argument, static_cast<std::uint8_t>(h.info()), kind::type_bytes);
                 content.m_value = first;
@@ -422,8 +427,9 @@ private:
                     }
                     if (!c) [[unlikely]]
                         return {std::move(c), val};
-                    x.m_tag = kind::word(h.argument, info,
-                                         major == major_type::text_string ? kind::type_text : kind::type_bytes);
+                    x.m_tag =
+                        kind::word(h.argument, info,
+                                   major == major_type::text_string ? kind::type_text : kind::type_bytes);
                     x.m_value = string_first;
                     break;
                 }
@@ -474,7 +480,8 @@ private:
                             break;
                         }
                     }
-                    if (is_tag_of_byte_string(h.argument) && starts_with_definite_byte_string(rest)) [[unlikely]] {
+                    if (is_tag_of_byte_string(h.argument) && starts_with_definite_byte_string(rest))
+                        [[unlikely]] {
                         auto [after, width] = decode_tagged_byte_string(std::move(rest), h, val, at, size,
                                                                         depth + open_containers.size());
                         if (!after) [[unlikely]]
@@ -542,10 +549,11 @@ private:
                         continue;
                     }
                     if (kind::is_extended(closed, kind::extended_typed_array)) [[unlikely]] {
-                        if (auto const r = check_typed_array_content(closed.m_value, v[f.at + 1]); !r) [[unlikely]]
+                        if (auto const r = check_typed_array_content(closed.m_value, v[f.at + 1]); !r)
+                            [[unlikely]]
                             return {cursor::fail(r.error()), val};
-                    } else if (closed.m_value == std::to_underlying(rfc8949::tag_number::encoded_cbor_data_item))
-                        [[unlikely]] {
+                    } else if (closed.m_value ==
+                               std::to_underlying(rfc8949::tag_number::encoded_cbor_data_item)) [[unlikely]] {
                         if ((v[f.at + 1].m_tag & kind::type_mask) != kind::type_bytes)
                             links.push_back({f.at, tree::no_item});
                     }
@@ -576,8 +584,9 @@ private:
         fixed<head::initial_byte_size + sizeof(Argument)> wire;
         if (!c.peek(wire)) [[unlikely]]
             return false;
-        head const h{wire.template part<head::initial_byte_size, sizeof(Argument)>().template big_endian<Argument>(),
-                     std::to_integer<std::uint8_t>(wire.template byte<0>())};
+        head const h{
+            wire.template part<head::initial_byte_size, sizeof(Argument)>().template big_endian<Argument>(),
+            std::to_integer<std::uint8_t>(wire.template byte<0>())};
         return static_cast<major_type>(h.major()) == major_type::tag && h.info() == info &&
                validity::is_self_described_cbor_tag(h.argument);
     }
@@ -589,9 +598,11 @@ public:
             std::size_t tag_size = 0;
             if (starts_with_self_described_cbor_tag<std::uint16_t>(c, head::two_byte_argument))
                 tag_size = head::initial_byte_size + sizeof(std::uint16_t);
-            else if (starts_with_self_described_cbor_tag<std::uint32_t>(c, head::four_byte_argument)) [[unlikely]]
+            else if (starts_with_self_described_cbor_tag<std::uint32_t>(c, head::four_byte_argument))
+                [[unlikely]]
                 tag_size = head::initial_byte_size + sizeof(std::uint32_t);
-            else if (starts_with_self_described_cbor_tag<std::uint64_t>(c, head::eight_byte_argument)) [[unlikely]]
+            else if (starts_with_self_described_cbor_tag<std::uint64_t>(c, head::eight_byte_argument))
+                [[unlikely]]
                 tag_size = head::initial_byte_size + sizeof(std::uint64_t);
             cursor content = std::move(c).skip(tag_size);
             std::size_t const size = content.left();
@@ -653,8 +664,10 @@ public:
 template <bool Cycles>
 std::expected<owning<item>, error> decode_tree(std::string_view const encoded)
 {
-    return dom::decoder::decode<Cycles>(encoded).transform(
-        [](std::unique_ptr<tree> &&decoded) { return tree_owner::tree_owned(std::move(decoded)); });
+    auto decoded = dom::decoder::decode<Cycles>(encoded);
+    if (!decoded) [[unlikely]]
+        return std::unexpected(decoded.error());
+    return tree_owner::tree_owned(std::move(*decoded));
 }
 
 }
@@ -748,7 +761,8 @@ inline result<item> encoded_cbor_data_item(owning<item> const &tree, item const 
  */
 inline result<owning<item>> decode(std::string_view const encoded)
 {
-    return result<owning<item>>(detail::decode_tree<false>(detail::dom::decoder::self_described_cbor_content(encoded)));
+    return result<owning<item>>(
+        detail::decode_tree<false>(detail::dom::decoder::self_described_cbor_content(encoded)));
 }
 
 /**
@@ -807,7 +821,8 @@ result<owning<item>> decode(P &&) =
  */
 inline result<owning<item>> decode_cycles(std::string_view const encoded)
 {
-    return result<owning<item>>(detail::decode_tree<true>(detail::dom::decoder::self_described_cbor_content(encoded)));
+    return result<owning<item>>(
+        detail::decode_tree<true>(detail::dom::decoder::self_described_cbor_content(encoded)));
 }
 
 /**

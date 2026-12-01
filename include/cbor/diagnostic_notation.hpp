@@ -2728,8 +2728,9 @@ class extended_diagnostic_notation
         case cbor::type::half_float:
         case cbor::type::single_float:
         case cbor::type::double_float:
-            out += float_of(info, detail::ieee754::encode_float(static_cast<rfc8949::simple_information>(info),
-                                                                std::bit_cast<double>(node.node().m_value)));
+            out +=
+                float_of(info, detail::ieee754::encode_float(static_cast<rfc8949::simple_information>(info),
+                                                             std::bit_cast<double>(node.node().m_value)));
             break;
         case cbor::type::array:
         case cbor::type::map:

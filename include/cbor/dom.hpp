@@ -1290,7 +1290,8 @@ inline result<owning<item>> parse_edn(std::string_view const text)
     auto const bytes = detail::extended_diagnostic_notation::diag2cbor_or_error(text);
     if (!bytes) [[unlikely]]
         return result<owning<item>>(std::unexpected(bytes.error()));
-    return result<owning<item>>(detail::decode_tree<false>(detail::dom::decoder::self_described_cbor_content(*bytes)));
+    return result<owning<item>>(
+        detail::decode_tree<false>(detail::dom::decoder::self_described_cbor_content(*bytes)));
 }
 
 }
