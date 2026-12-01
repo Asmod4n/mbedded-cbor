@@ -1,7 +1,7 @@
-// The oracle compares cbor::item_size, cbor::sequence, cbor::decode, cbor::decode_cycles and the decode of
-// cbor::structs and cbor::schema of this tree with the same calls of commit 200bd3b0, the last commit before the
-// read core. The old library is one translation unit of its own, built with -Dcbor=cbor_200bd3b0, so both
-// libraries link into one program and no name of one meets a name of the other.
+// The oracle compares cbor::item_size, cbor::sequence, cbor::decode, cbor::decode_cycles, cbor::parse_edn and the
+// decode of cbor::structs and cbor::schema of this tree with the same calls of commit 200bd3b0, the last commit
+// before the read core. The old library is one translation unit of its own, built with -Dcbor=cbor_200bd3b0, so
+// both libraries link into one program and no name of one meets a name of the other.
 #pragma once
 
 #include <cstddef>
@@ -53,6 +53,7 @@ struct tree_reading {
 
 tree_reading decode_of_200bd3b0(std::string_view encoded);
 tree_reading decode_cycles_of_200bd3b0(std::string_view encoded);
+tree_reading parse_edn_of_200bd3b0(std::string_view text);
 reading item_size_of_200bd3b0(std::string_view encoded);
 sequence_reading sequence_of_200bd3b0(std::string_view encoded);
 value_reading value_of_200bd3b0(std::size_t kind, std::string_view encoded);

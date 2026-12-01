@@ -3,6 +3,7 @@
 // the same calls, and a difference comes from the library.
 #include <cbor/decode.hpp>
 #include <cbor/diagnostic_notation.hpp>
+#include <cbor/dom.hpp>
 #include <cbor/encode.hpp>
 #include <cbor/item_size.hpp>
 #include <cbor/schema.hpp>
@@ -269,6 +270,15 @@ oracle::tree_reading read_decode_cycles(std::string_view const encoded)
 {
     try {
         return read_tree(cbor::decode_cycles(encoded));
+    } catch (std::exception const &) {
+        return {0, 0, 0, {}, {}, true};
+    }
+}
+
+oracle::tree_reading read_parse_edn(std::string_view const text)
+{
+    try {
+        return read_tree(cbor::parse_edn(text));
     } catch (std::exception const &) {
         return {0, 0, 0, {}, {}, true};
     }

@@ -1,7 +1,9 @@
 // Reads every file of the directories that it gets, whole and cut at each length up to a bound, with
 // cbor::item_size, cbor::sequence, cbor::decode and cbor::decode_cycles of this tree and of commit 200bd3b0. Both
 // succeed with equal sizes, counts and values, or both fail with an error of the same class. A decode of both
-// gives the same error, not only the same class. A difference that is meant stands in
+// gives the same error, not only the same class. The text that cbor::to_edn gives for a whole file is read back
+// with cbor::parse_edn of both, whole and cut at each length up to a bound: the trees are equal, or the errors
+// are equal. A difference that is meant stands in
 // is_a_known_difference with its reason. The program prints each other difference and fails.
 // Reads every whole file with every kind of read of read.hpp too: the decode of cbor::structs and of cbor::schema
 // into a C++ value. Both libraries give the same error, or values that the encoder writes as the same bytes. A file
@@ -25,6 +27,9 @@ namespace
 // A file is also read cut at each length up to this bound: a cut head and a cut string take the reader near
 // the end of the input, which a whole file takes only at its last bytes.
 constexpr std::size_t longest_cut = 600;
+
+// The text of a tree is also read cut at each length up to this bound.
+constexpr std::size_t longest_cut_of_text = 100;
 
 // A difference shows the text of a tree up to this length.
 constexpr std::size_t longest_text_shown = 200;
@@ -70,6 +75,7 @@ bool is_a_known_difference(oracle::tree_reading const &now, oracle::tree_reading
 
 struct counts {
     std::size_t decodes_with_a_known_difference;
+    std::size_t texts;
     std::size_t inputs;
     std::size_t both_read;
     std::size_t both_failed;
@@ -133,6 +139,35 @@ void compare_the_message_of_each_kind(counts &seen)
             std::string changed = message;
             changed.at(at) = every_bit_set;
             compare_values_of_kind(kind, name, changed, seen);
+        }
+    }
+}
+
+void compare_text(std::string_view const name, std::size_t const length, std::string_view const text, counts &seen)
+{
+    ++seen.texts;
+    oracle::tree_reading const now = read_parse_edn(text);
+    oracle::tree_reading const before = oracle::parse_edn_of_200bd3b0(text);
+    if (now == before && !now.threw)
+        return;
+    ++seen.differences;
+    std::println("DIFFERENCE {} text cut at {}: parse_edn of {:?} now error {} threw {} text {:?}, before error {} "
+                 "threw {} text {:?}, the bytes of encode are {}",
+                 name, length, text.substr(0, longest_text_shown), now.error, now.threw,
+                 now.edn.substr(0, longest_text_shown), before.error, before.threw,
+                 before.edn.substr(0, longest_text_shown), now.encoded == before.encoded ? "equal" : "not equal");
+}
+
+void compare_texts_of(std::string_view const name, std::string_view const encoded, counts &seen)
+{
+    for (std::string const &text :
+         {oracle::decode_of_200bd3b0(encoded).edn, oracle::decode_cycles_of_200bd3b0(encoded).edn}) {
+        if (text.empty())
+            continue;
+        compare_text(name, text.size(), text, seen);
+        for (std::size_t length = 0; length < text.size() && length <= longest_cut_of_text; ++length) {
+            std::string const cut = text.substr(0, length);
+            compare_text(name, length, cut, seen);
         }
     }
 }
@@ -204,6 +239,7 @@ int main(int const argc, char const *const *const argv)
             ++files;
             compare(name, whole.size(), whole, seen);
             compare_values(name, whole, seen);
+            compare_texts_of(name, whole, seen);
             for (std::size_t length = 0; length < whole.size() && length <= longest_cut; ++length) {
                 // The cut has its own buffer of the exact size, so the sanitizer sees a read past it.
                 std::string const cut = whole.substr(0, length);
@@ -213,9 +249,9 @@ int main(int const argc, char const *const *const argv)
     }
     compare_the_message_of_each_kind(seen);
     std::println("oracle: {} files, {} inputs, both read {}, both failed {}, another error of one class {}, "
-                 "decodes with a known difference {}, differences {}",
+                 "decodes with a known difference {}, texts {}, differences {}",
                  files, seen.inputs, seen.both_read, seen.both_failed, seen.other_error_of_one_class,
-                 seen.decodes_with_a_known_difference, seen.differences);
+                 seen.decodes_with_a_known_difference, seen.texts, seen.differences);
     std::println("oracle of values: {} kinds of read, {} inputs, both gave a value {}, both gave an error {}, "
                  "differences {}",
                  kinds_of_read.size(), seen.value_inputs, seen.both_gave_a_value, seen.both_gave_an_error,

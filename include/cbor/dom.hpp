@@ -219,7 +219,7 @@ class reader
     CBOR_ALWAYS_INLINE static void set_text(node &x, std::size_t const first, std::size_t const size)
     {
         x.m_tag = kind::word(size, heads::preferred_argument_info(size), kind::type_text);
-        x.m_uni.ofs = first;
+        x.m_value = first;
     }
 
     CBOR_ALWAYS_INLINE static bool is_escape_or_end(unsigned char const c)
@@ -809,7 +809,7 @@ class reader
                 kind::word(ctn_len + 1, 0, static_cast<std::uint8_t>(block.items[ctn].m_tag & kind::type_mask));
             val_incr();
             block.items[val].m_tag = kind::word(0, 0, type);
-            block.items[val].m_uni.ofs = val - ctn;
+            block.items[val].m_value = val - ctn;
             ctn = val;
             ctn_len = 0;
             newline();
@@ -821,10 +821,10 @@ class reader
                 major == major_type::map ? ctn_len / rfc8949::data_items_per_pair : ctn_len;
             if (auto const a = validity::check_argument<true>(major, count); !a) [[unlikely]]
                 return a;
-            ctn_parent = ctn - c.m_uni.ofs;
+            ctn_parent = ctn - static_cast<std::size_t>(c.m_value);
             c.m_tag = kind::word(count, heads::preferred_argument_info(count),
                                major == major_type::map ? kind::type_map : kind::type_array);
-            c.m_uni.ofs = val - ctn + 1;
+            c.m_value = val - ctn + 1;
             return {};
         };
 
@@ -843,7 +843,7 @@ class reader
             doc_end
         };
         label at = label::arr_val_begin;
-        block.items[ctn].m_uni.ofs = 0;
+        block.items[ctn].m_value = 0;
         if (buf[cur++] == '{') {
             block.items[ctn].m_tag = kind::word(0, 0, kind::type_map);
             newline();
@@ -1290,7 +1290,7 @@ inline result<owning<item>> parse_edn(std::string_view const text)
     auto const bytes = detail::extended_diagnostic_notation::diag2cbor_or_error(text);
     if (!bytes) [[unlikely]]
         return result<owning<item>>(std::unexpected(bytes.error()));
-    return result<owning<item>>(detail::decode_tree<false>(detail::heads::self_described_cbor_content(*bytes)));
+    return result<owning<item>>(detail::decode_tree<false>(detail::dom::decoder::self_described_cbor_content(*bytes)));
 }
 
 }

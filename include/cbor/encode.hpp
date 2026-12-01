@@ -557,7 +557,7 @@ inline detail::encoding::head_parts detail::encoding::head_of(item const node, c
     case cbor::type::negative_bignum:
     case cbor::type::tag:
     case cbor::type::typed_array:
-        return {major_type::tag, info, node.node().m_uni.u64};
+        return {major_type::tag, info, node.node().m_value};
     case cbor::type::shared_reference:
         return {major_type::tag,
                 detail::heads::preferred_argument_info(std::to_underlying(rfc8949::tag_number::sharedref)),
@@ -568,12 +568,12 @@ inline detail::encoding::head_parts detail::encoding::head_of(item const node, c
     case cbor::type::undefined:
         return {major_type::simple, info, info};
     case cbor::type::simple_value:
-        return {major_type::simple, info, node.node().m_uni.u64};
+        return {major_type::simple, info, node.node().m_value};
     case cbor::type::half_float:
     case cbor::type::single_float:
     case cbor::type::double_float:
         return {major_type::simple, info,
-                detail::ieee754::encode_float(static_cast<rfc8949::simple_information>(info), node.node().m_uni.f64)};
+                detail::ieee754::encode_float(static_cast<rfc8949::simple_information>(info), std::bit_cast<double>(node.node().m_value))};
     }
     return {major_type::simple, info, info};
 }
@@ -643,7 +643,7 @@ inline std::optional<detail::heads::head> detail::encoding::integer_of_bignum(it
     item const content = node.content();
     if (content.type() != cbor::type::byte_string)
         return std::nullopt;
-    return detail::heads::convert_bignum_to_integer(node.node().m_uni.u64, content.bytes());
+    return detail::heads::convert_bignum_to_integer(node.node().m_value, content.bytes());
 }
 
 template <bool AppendRef, class Writer>
@@ -680,12 +680,12 @@ std::expected<void, error> detail::encoding::encode_items(binary_writer<Writer> 
                 if (written) {
                     std::span<char const> const padded = root.owner->text.padded();
                     if (length <= short_copy && detail::validity::bytes_fit(short_copy, padded.size()) &&
-                        n.m_uni.ofs <= padded.size() - short_copy)
+                        n.m_value <= padded.size() - short_copy)
                         written = out.encode_short_payload(
-                            padded.subspan(n.m_uni.ofs).template first<short_copy>(), length);
+                            padded.subspan(static_cast<std::size_t>(n.m_value)).template first<short_copy>(), length);
                     else
                         written = out.encode_payload(std::span<char const>(
-                            detail::validity::checked_substr(root.owner->text, n.m_uni.ofs, length)));
+                            detail::validity::checked_substr(root.owner->text, static_cast<std::size_t>(n.m_value), length)));
                 }
                 break;
             }

@@ -2723,13 +2723,13 @@ class extended_diagnostic_notation
             out += "undefined";
             break;
         case cbor::type::simple_value:
-            out += "simple(" + std::to_string(node.node().m_uni.u64) + ")";
+            out += "simple(" + std::to_string(node.node().m_value) + ")";
             break;
         case cbor::type::half_float:
         case cbor::type::single_float:
         case cbor::type::double_float:
             out += float_of(info, detail::ieee754::encode_float(static_cast<rfc8949::simple_information>(info),
-                                                                node.node().m_uni.f64));
+                                                                std::bit_cast<double>(node.node().m_value)));
             break;
         case cbor::type::array:
         case cbor::type::map:
@@ -2797,7 +2797,7 @@ class extended_diagnostic_notation
         case cbor::type::typed_array:
         case cbor::type::unsigned_bignum:
         case cbor::type::negative_bignum:
-            out += std::to_string(node.node().m_uni.u64) + encoding_indicator(info, node.node().m_uni.u64) + "(";
+            out += std::to_string(node.node().m_value) + encoding_indicator(info, node.node().m_value) + "(";
             if (auto const r = write_item(out, node.content()); !r) [[unlikely]]
                 return r;
             out += ")";

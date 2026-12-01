@@ -26,3 +26,8 @@ oracle::tree_reading oracle::decode_cycles_of_200bd3b0(std::string_view const en
 {
     return read_decode_cycles(encoded);
 }
+
+oracle::tree_reading oracle::parse_edn_of_200bd3b0(std::string_view const text)
+{
+    return read_parse_edn(text);
+}

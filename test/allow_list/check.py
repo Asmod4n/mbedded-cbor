@@ -3,7 +3,8 @@
 # (-Xclang -ast-dump=json -Xclang -ast-dump-filter=cbor). Looks at each node that lies in a header of the list of
 # ported headers. A call of a function, of a member or of a constructor passes when the function is declared in
 # core.hpp or in a ported header, or when the allow list holds its class, its name and its signature. A name
-# that depends on a template parameter passes when the allow list holds it. A pointer step, a subscript, a
+# that depends on a template parameter passes when the allow list holds it. A subscript of a class passes when the
+# allow list holds it with the type of its container. A pointer step, a subscript of an array, a
 # cast that the allow list does not hold, a union, new, delete, goto and throw never pass.
 # usage: python3 -I check.py <ast.json> <ported headers> <allow list> [--print]
 #   --print shows each key that the ported headers use and whether it passes; it is the way to write an entry.
@@ -186,6 +187,11 @@ def main():
         elif kind == "DeclRefExpr":
             referenced = node.get("referencedDecl", {})
             if referenced.get("kind") in ("FunctionDecl", "CXXMethodDecl") and not of_this_tree(referenced.get("id")):
+                call = next((p for p in reversed(parents) if p.get("kind") not in WRAPPERS), {})
+                if referenced.get("name") == "operator[]" and call.get("kind") == "CXXOperatorCallExpr":
+                    container = type_of(call["inner"][1]) if len(call.get("inner", [])) > 1 else ""
+                    use(("member", container, "operator[]", type_of(referenced)), here, node)
+                    return
                 use(("function", "", referenced.get("name", ""), type_of(referenced)), here, node)
         elif kind == "MemberExpr" and type_of(node) == "<bound member function type>":
             if of_this_tree(node.get("referencedMemberDecl")):

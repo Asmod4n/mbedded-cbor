@@ -6,6 +6,7 @@
  */
 #pragma once
 
+#include <bit>
 #include <cstddef>
 #include <concepts>
 #include <cstdint>
@@ -70,12 +71,7 @@ namespace dom
 
 struct node {
     std::uint64_t m_tag;
-    union {
-        std::uint64_t u64;
-        std::int64_t i64;
-        double f64;
-        std::size_t ofs;
-    } m_uni;
+    std::uint64_t m_value;
 
     node()
     {
@@ -134,8 +130,8 @@ struct kind {
     static constexpr std::uint64_t argument_of(node const &x)
     {
         if ((x.m_tag & subtype_mask) == subtype_sint)
-            return static_cast<std::uint64_t>(~x.m_uni.i64);
-        return x.m_uni.u64;
+            return ~x.m_value;
+        return x.m_value;
     }
 
     static constexpr std::uint64_t word(std::uint64_t const high, std::uint8_t const info, std::uint8_t const low)
@@ -168,7 +164,7 @@ struct kind {
         switch (x.m_tag & type_mask) {
         case type_array:
         case type_map:
-            return x.m_uni.ofs;
+            return static_cast<std::size_t>(x.m_value);
         case type_extended:
             if (is_tag(x))
                 return static_cast<std::size_t>(high_of(x.m_tag));
@@ -213,7 +209,7 @@ constexpr cbor::type node::type() const
         case kind::extended_typed_array:
             return cbor::type::typed_array;
         default:
-            return detail::heads::type_of(major_type::tag, 0, m_uni.u64);
+            return detail::heads::type_of(major_type::tag, 0, m_value);
         }
     }
 }
@@ -487,7 +483,7 @@ private:
         if (t != cbor::type::unsigned_bignum && t != cbor::type::negative_bignum) [[unlikely]]
             return std::unexpected(error::incorrect_type);
         if (error const c =
-                detail::validity::check_tag_content(node().m_uni.u64, detail::heads::major_type_of(content().type()))
+                detail::validity::check_tag_content(node().m_value, detail::heads::major_type_of(content().type()))
                     .error_or(error{});
             c != error{}) [[unlikely]]
             return std::unexpected(c);
@@ -540,13 +536,13 @@ private:
 
     item target() const
     {
-        return {owner, index + static_cast<std::size_t>(node().m_uni.i64)};
+        return {owner, index + static_cast<std::size_t>(node().m_value)};
     }
 
     item skip_passed_tags() const
     {
         item at = *this;
-        while (at.type() == cbor::type::tag && detail::heads::is_tag_passed(at.node().m_uni.u64))
+        while (at.type() == cbor::type::tag && detail::heads::is_tag_passed(at.node().m_value))
             at = at.content();
         return at;
     }
@@ -668,7 +664,7 @@ inline detail::bytes item::bytes_of_string() const
 {
     return detail::read_with_new_budget(
         std::string_view(owner->text),
-        [first = node().m_uni.ofs, size = length()](detail::cursor c, detail::budget &) noexcept {
+        [first = node().m_value, size = length()](detail::cursor c, detail::budget &) noexcept {
             return std::move(c).skip(first).take(size).value;
         });
 }
@@ -782,7 +778,7 @@ std::expected<T, error> item::get_or_error() const
         case cbor::type::half_float:
         case cbor::type::single_float:
         case cbor::type::double_float:
-            return x.m_uni.f64;
+            return std::bit_cast<double>(x.m_value);
         case cbor::type::unsigned_integer:
         case cbor::type::negative_integer: {
             bool const negative = t == cbor::type::negative_integer;
@@ -812,7 +808,7 @@ std::expected<T, error> item::get_or_error() const
         case cbor::type::undefined:
             return static_cast<simple_value>(at.additional_information());
         case cbor::type::simple_value:
-            return static_cast<simple_value>(x.m_uni.u64);
+            return static_cast<simple_value>(x.m_value);
         [[unlikely]] default:
             return std::unexpected(error::incorrect_type);
         }
@@ -827,13 +823,13 @@ std::expected<T, error> item::get_or_error() const
     } else if constexpr (std::same_as<T, typed_array>) {
         if (t != cbor::type::typed_array) [[unlikely]]
             return std::unexpected(error::incorrect_type);
-        return typed_array{x.m_uni.u64, at.content().bytes()};
+        return typed_array{x.m_value, at.content().bytes()};
     } else {
         switch (t) {
         case cbor::type::tag:
         case cbor::type::unsigned_bignum:
         case cbor::type::negative_bignum:
-            return std::pair<std::uint64_t, item>(x.m_uni.u64, at.content());
+            return std::pair<std::uint64_t, item>(x.m_value, at.content());
         case cbor::type::shared_reference:
             return std::pair<std::uint64_t, item>(detail::dom::kind::high_of(x.m_tag), at.target());
         [[unlikely]] default:

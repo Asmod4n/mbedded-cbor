@@ -15,6 +15,7 @@
 #pragma once
 
 #include <algorithm>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -111,13 +112,13 @@ public:
     {
         if (major == major_type::unsigned_integer) {
             x.m_tag = kind::word(0, info, kind::type_number | kind::subtype_uint);
-            x.m_uni.u64 = argument;
+            x.m_value = argument;
         } else if (argument <= std::uint64_t{std::numeric_limits<std::int64_t>::max()}) {
             x.m_tag = kind::word(0, info, kind::type_number | kind::subtype_sint);
-            x.m_uni.i64 = static_cast<std::int64_t>(~argument);
+            x.m_value = ~argument;
         } else {
             x.m_tag = kind::word(0, info, kind::type_number | kind::subtype_negative);
-            x.m_uni.u64 = argument;
+            x.m_value = argument;
         }
     }
 
@@ -128,7 +129,7 @@ public:
                                  kind::type_number | kind::subtype_real |
                                  (info - std::to_underlying(rfc8949::simple_information::half_precision_float))
                                      << kind::width_bit));
-        x.m_uni.f64 = value;
+        x.m_value = std::bit_cast<std::uint64_t>(value);
     }
 
     static void set_literal(node &x, simple_value const value)
@@ -158,7 +159,7 @@ public:
                               std::size_t const ofs)
     {
         x.m_tag = kind::word(count, info, type);
-        x.m_uni.ofs = ofs;
+        x.m_value = ofs;
     }
 
     static void set_type(node &x, std::uint8_t const type)
@@ -178,12 +179,12 @@ public:
 
     static std::size_t ofs_of(node const &x)
     {
-        return x.m_uni.ofs;
+        return static_cast<std::size_t>(x.m_value);
     }
 
     static void set_ofs(node &x, std::size_t const ofs)
     {
-        x.m_uni.ofs = ofs;
+        x.m_value = ofs;
     }
 
 private:
@@ -314,13 +315,13 @@ private:
                 return false;
             node const &above = v[open_containers.back().at];
             return open_containers.back().at + 1 == val && kind::is_extended(above, kind::extended_tag) &&
-                   above.m_uni.u64 == std::to_underlying(rfc8949::tag_number::encoded_cbor_data_item);
+                   above.m_value == std::to_underlying(rfc8949::tag_number::encoded_cbor_data_item);
         }
 
         static void set_tag(node &x, head const tag, std::size_t const width)
         {
             x.m_tag = kind::word(width, static_cast<std::uint8_t>(tag.info()), kind::type_extended | kind::extended_tag);
-            x.m_uni.u64 = tag.argument;
+            x.m_value = tag.argument;
         }
 
         [[gnu::noinline]] taken<std::size_t> decode_tagged_byte_string(cursor c, head const tag, std::size_t const val,
@@ -352,7 +353,7 @@ private:
                     {std::move(bytes_of_item), first, static_cast<std::size_t>(h.argument), val, open_containers + 1});
                 set_tag(v[val], tag, tag_and_content_width);
                 content.m_tag = kind::word(h.argument, static_cast<std::uint8_t>(h.info()), kind::type_bytes);
-                content.m_uni.ofs = first;
+                content.m_value = first;
                 return {std::move(after), tag_and_content_width};
             }
             auto [after, magnitude] = std::move(rest).take(h.argument);
@@ -370,7 +371,7 @@ private:
                 return {cursor::fail(error::nesting_depth_exceeded), 0};
             set_tag(v[val], tag, tag_and_content_width);
             content.m_tag = kind::word(h.argument, static_cast<std::uint8_t>(h.info()), kind::type_bytes);
-            content.m_uni.ofs = first;
+            content.m_value = first;
             return {std::move(after), tag_and_content_width};
         }
 
@@ -423,7 +424,7 @@ private:
                         return {std::move(c), val};
                     x.m_tag = kind::word(h.argument, info,
                                          major == major_type::text_string ? kind::type_text : kind::type_bytes);
-                    x.m_uni.ofs = string_first;
+                    x.m_value = string_first;
                     break;
                 }
                 case major_type::array:
@@ -448,7 +449,7 @@ private:
                         ++val;
                         continue;
                     }
-                    x.m_uni.ofs = 1;
+                    x.m_value = 1;
                     break;
                 }
                 case major_type::tag: {
@@ -467,7 +468,7 @@ private:
                             x.m_tag = kind::word(r.index.argument, static_cast<std::uint8_t>(r.index.info()),
                                                  kind::type_extended | kind::extended_shared_reference |
                                                      kind::shared_flag);
-                            x.m_uni.i64 = static_cast<std::int64_t>(r.target) - static_cast<std::int64_t>(val);
+                            x.m_value = std::uint64_t{r.target} - std::uint64_t{val};
                             mark_path(v, open_containers);
                             c = std::move(after);
                             break;
@@ -493,7 +494,7 @@ private:
                                          kind::type_extended | (validity::is_typed_array_tag(h.argument)
                                                                     ? kind::extended_typed_array
                                                                     : kind::extended_tag));
-                    x.m_uni.u64 = h.argument;
+                    x.m_value = h.argument;
                     open_containers.push_back({val, left});
                     left = 1;
                     ++val;
@@ -515,7 +516,7 @@ private:
                         break;
                     default:
                         x.m_tag = kind::word(0, info, kind::type_extended | kind::extended_simple);
-                        x.m_uni.u64 = h.argument;
+                        x.m_value = h.argument;
                         break;
                     }
                     break;
@@ -537,13 +538,13 @@ private:
                         table.close_marks_of(f.at);
                     node &closed = v[f.at];
                     if ((closed.m_tag & kind::type_mask) != kind::type_extended) {
-                        closed.m_uni.ofs = val - f.at;
+                        closed.m_value = val - f.at;
                         continue;
                     }
                     if (kind::is_extended(closed, kind::extended_typed_array)) [[unlikely]] {
-                        if (auto const r = check_typed_array_content(closed.m_uni.u64, v[f.at + 1]); !r) [[unlikely]]
+                        if (auto const r = check_typed_array_content(closed.m_value, v[f.at + 1]); !r) [[unlikely]]
                             return {cursor::fail(r.error()), val};
-                    } else if (closed.m_uni.u64 == std::to_underlying(rfc8949::tag_number::encoded_cbor_data_item))
+                    } else if (closed.m_value == std::to_underlying(rfc8949::tag_number::encoded_cbor_data_item))
                         [[unlikely]] {
                         if ((v[f.at + 1].m_tag & kind::type_mask) != kind::type_bytes)
                             links.push_back({f.at, tree::no_item});

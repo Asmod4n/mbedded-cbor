@@ -1,5 +1,7 @@
 // The translation unit whose AST the allow list test reads. It calls each public form of the ported headers,
 // so every template of them has an instance that the test can see.
+#include <cbor/decode.hpp>
+#include <cbor/item.hpp>
 #include <cbor/item_size.hpp>
 #include <cbor/sequence.hpp>
 #include <cbor/structs.hpp>
@@ -19,8 +21,44 @@
 #include <string_view>
 #include <tuple>
 #include <unordered_map>
+#include <utility>
 #include <variant>
 #include <vector>
+
+namespace
+{
+
+std::size_t every_public_form_of_an_item(cbor::item const node)
+{
+    std::size_t sizes = std::to_underlying(node.type()) + node.additional_information() + (node == node ? 1 : 0);
+    sizes += static_cast<std::size_t>(node.get<std::uint64_t>().value_or(0));
+    sizes += static_cast<std::size_t>(node.get<std::int8_t>().value_or(0));
+    sizes += static_cast<std::size_t>(node.get<cbor::uint128>().value_or(0));
+    sizes += static_cast<std::size_t>(node.get<cbor::int128>().value_or(0));
+    sizes += static_cast<std::size_t>(node.get<double>().value_or(0));
+    sizes += node.get<bool>().value_or(false) ? 1 : 0;
+    sizes += node.get<std::nullptr_t>() ? 1 : 0;
+    sizes += std::to_underlying(node.get<cbor::simple_value>().value_or(cbor::simple_value::null));
+    sizes += node.get<std::string_view>().value_or(std::string_view()).size();
+    sizes += node.get<std::span<std::byte const>>().value_or(std::span<std::byte const>()).size();
+    if (auto const array = node.get<cbor::typed_array>())
+        sizes += array->bytes.size() + static_cast<std::size_t>(array->tag);
+    if (auto const tagged = node.get<std::pair<std::uint64_t, cbor::item>>())
+        sizes += static_cast<std::size_t>(tagged->first) + every_public_form_of_an_item(tagged->second);
+    if (auto const elements = node.elements()) {
+        sizes += elements->size() + elements->next().size();
+        for (cbor::item const element : *elements)
+            sizes += every_public_form_of_an_item(element);
+    }
+    if (auto const pairs = node.pairs()) {
+        sizes += pairs->size() + pairs->next().size();
+        for (auto const [key, value] : *pairs)
+            sizes += every_public_form_of_an_item(key) + every_public_form_of_an_item(value);
+    }
+    return sizes;
+}
+
+}
 
 std::size_t every_public_form_of_the_ported_headers(std::string_view const encoded)
 {
@@ -37,6 +75,14 @@ std::size_t every_public_form_of_the_ported_headers(std::string_view const encod
             ++item;
             item++;
         }
+    }
+    for (auto const &tree : {cbor::decode(encoded), cbor::decode(std::as_bytes(std::span(encoded))),
+                             cbor::decode_cycles(encoded), cbor::decode_cycles(std::as_bytes(std::span(encoded)))}) {
+        if (!tree)
+            continue;
+        sizes += every_public_form_of_an_item(**tree);
+        if (auto const inner = cbor::encoded_cbor_data_item(*tree, **tree))
+            sizes += every_public_form_of_an_item(*inner);
     }
     return sizes;
 }

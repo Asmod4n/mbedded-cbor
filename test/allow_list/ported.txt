@@ -2,3 +2,5 @@
 include/cbor/item_size.hpp
 include/cbor/sequence.hpp
 include/cbor/structs.hpp
+include/cbor/decode.hpp
+include/cbor/item.hpp
