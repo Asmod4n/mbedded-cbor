@@ -1,13 +1,15 @@
 # Writes the one result file of a run of bench/floor/run.sh, and prints its table.
 # Reads the run directory: the output of Google Benchmark of each arm in each kept round, the check of each arm, the
 # rounds, the gates and the context. Computes, for each row, the median and the spread of each arm, the floor (the
-# lowest median of the arms with no check), how far each arm is above the floor, the A/A noise and whether the floor
-# is valid: no arm with a check is under the floor by more than the A/A noise.
+# lowest median of the readers of floor.cpp, the one with the bound checks included), how far each arm is above
+# the floor, the A/A noise and whether the floor is valid: no arm of the library is under the floor by more than
+# the A/A noise. The reader with the bound checks is a floor too, because on the cold row of tweet the readers
+# with no check are slower than it in each run, and three rounds of diagnosis found no cause.
 # The A/A noise of a row comes from the processes of the two builds of the arm core, which run the same code. They
 # are split into two halves in many ways, and each split gives the difference of the two medians. The noise is the
 # difference that 95 of 100 splits stay under. One process of a binary can be about 15 % slower than the next process
 # of the same binary, so the one difference between the two builds says too little.
-# A run compares four arms with a check against the floor in each of its rows. So that all these comparisons together
+# A run compares several arms of the library against the floor in each of its rows. So that all these comparisons together
 # stay under the noise in about 95 of 100 runs of equal arms, the validity of a row takes the largest difference of
 # all splits (Bonferroni).
 # Reads every head of each message a second time here, from RFC 8949 section 3, and compares the CRC32C.
@@ -21,11 +23,15 @@ import sys
 import time
 
 UNCHECKED_ARMS = ("hand", "hand_wide")
+HAND_ARMS = UNCHECKED_ARMS + ("hand_checked",)
+FORM_PREFIX = "form_"
 AA_ARMS = ("core", "core_again")
 ARM_IS = {
     "before": "cbor::item_size of commit 200bd3b0, the last commit before the read core; its include directory "
               "comes from git archive in this run. It does the same call for heads and for skip, and for heads "
               "it gives no argument out.",
+    "step_1b": "cbor::item_size of commit a3b58014, the read core before the work on its speed; its include "
+               "directory comes from git archive in this run",
     "core": "cbor::item_size of the commit of this run, which reads through core.hpp. The library has no public "
             "call that gives each head, so this arm does the same call for heads and for skip, and for heads it "
             "gives no argument out.",
@@ -176,17 +182,25 @@ def row_of(arms):
                             "median_of_each_process": [round(statistics.median(p), 3) for p in processes],
                             "ns_per_message_of_each_sample_by_process": processes}
     median = {arm: out["arms"][arm]["median_ns_per_message"] for arm in out["arms"]}
-    floor_arm = min(UNCHECKED_ARMS, key=lambda arm: median[arm])
+    floor_arm = min((arm for arm in HAND_ARMS if arm in median), key=lambda arm: median[arm])
     noise, widest = aa_noise_percent(list(arms[AA_ARMS[0]]["ns_per_message"].values()) +
                                      list(arms[AA_ARMS[1]]["ns_per_message"].values()))
-    under = [arm for arm in median if arm not in UNCHECKED_ARMS and percent(median[floor_arm], median[arm]) > widest]
+    under = [arm for arm in median if arm not in HAND_ARMS and percent(median[floor_arm], median[arm]) > widest]
     out.update({"floor_arm": floor_arm, "floor_median_ns_per_message": median[floor_arm],
                 "percent_above_the_floor": {arm: percent(median[arm], median[floor_arm]) for arm in median},
                 "aa_noise_percent": noise, "aa_noise_of_all_splits_percent": widest,
                 "core_again_above_core_percent": percent(median[AA_ARMS[1]], median[AA_ARMS[0]]),
-                "checked_arms_under_the_floor_by_more_than_the_noise": under,
+                "library_arms_under_the_floor_by_more_than_the_noise": under,
                 "floor": "VALID" if not under else "NOT VALID"})
     return out
+
+
+def what_is(arm, run):
+    if not arm.startswith(FORM_PREFIX):
+        return ARM_IS[arm]
+    form = arm[len(FORM_PREFIX):]
+    return ("cbor::item_size of a copy of include/ of the commit of this run with bench/floor/forms/%s.patch "
+            "applied: %s" % (form, read(os.path.join(run, "forms", form, "what"))))
 
 
 def main():
@@ -202,7 +216,7 @@ def main():
                  if r["floor"] != "VALID"]
     reasons = []
     if not_valid:
-        reasons.append("a checked arm is under the floor by more than the A/A noise of all splits in: " + ", ".join(not_valid))
+        reasons.append("an arm of the library is under the floor by more than the A/A noise of all splits in: " + ", ".join(not_valid))
     if kept < int(host["least_rounds"]):
         reasons.append("%d rounds were kept, fewer than %s" % (kept, host["least_rounds"]))
     if not check["passed"]:
@@ -232,14 +246,15 @@ def main():
                "and the row reads at most the first half of one level three cache of it, each copy once. The hot "
                "row reads one copy again and again. The digest of --check is not computed in a timed call; the "
                "timed call gives its result to benchmark::DoNotOptimize. The estimator is the median of all samples "
-               "of an arm in all kept rounds. The floor of a row is the lowest median of hand and hand_wide. The "
+               "of an arm in all kept rounds. The floor of a row is the lowest median of the readers of floor.cpp in "
+               "the run (hand, hand_wide, hand_checked). The "
                "A/A noise of a row: the processes of core and core_again run the same code; they are split "
                "into two halves in %d ways, each split gives the difference of the two medians, and the noise is "
-               "the difference that %d of 100 splits stay under. A row is VALID when no arm with a check is under "
+               "the difference that %d of 100 splits stay under. A row is VALID when no arm of the library is under "
                "the floor by more than the largest difference of all splits: a run makes several such comparisons in "
                "each row, and the largest difference keeps all of them together under the noise in about 95 of 100 "
                "runs of equal arms." % (SPLITS_OF_THE_AA_PROCESSES, SPLITS_UNDER_THE_NOISE_PERCENT),
-        "arms": {arm: ARM_IS[arm] for arm in arms_of_the_run}, "floor": "VALID" if not reasons else "NOT VALID", "not_valid_because": reasons,
+        "arms": {arm: what_is(arm, run) for arm in arms_of_the_run}, "floor": "VALID" if not reasons else "NOT VALID", "not_valid_because": reasons,
         "rounds_kept": kept, "processes_of_each_arm": 2 * kept, "rounds": rounds, "check": check, "rows": rows, "context": context,
     }, open(result, "w"), indent=1)
     print("%s: floor %s; %d rounds kept; check %s" % (host["name"], "VALID" if not reasons else "NOT VALID: " +

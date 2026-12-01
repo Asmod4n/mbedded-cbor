@@ -1,27 +1,38 @@
 #!/bin/bash
 # One experiment of the floor bench: one kind of work (heads or skip) with one compiler and one set of arms.
 # The sets "final_small" and "final_large" compare cbor::item_size of this tree (core) with cbor::item_size of
-# commit 200bd3b0 (before), built fresh from that commit in this run, and with the readers of floor.cpp. Each
-# of the two holds a part of the messages, because a process writes a cold buffer of two level three caches
-# for each message and all messages in one experiment leave too few rounds in five minutes. Each set holds the
-# A/A pair core and core_again and the two readers with no check. The result files of 2026-12-01 that compare
-# the open forms of the read core name the commit that holds their arms.
+# commit a3b58014 (step_1b), the read core before the work on its speed, with cbor::item_size of commit 200bd3b0
+# (before), the last commit before the read core, and with the readers of floor.cpp. The two older arms are
+# built fresh from their commits in this run. Each of the two sets holds a part of the messages, because a
+# process writes a cold buffer of two level three caches for each message and all messages in one experiment
+# leave too few rounds in five minutes. The sets "widths" and "calls" compare open forms of the read core: each
+# arm form_<name> is cbor::item_size of a copy of include/ in the directory of the run with
+# bench/floor/forms/<name>.patch applied, and the tree holds none of these forms. The first line of a patch
+# says what its form is. Each set holds the A/A pair core and core_again.
 # Holds /tmp/claude-0/bench.lock from the first build to the last run. Reads the gate from vmstat 1 and
 # ps --sort=-pcpu, never from the load average. Builds each arm of floor.cpp as its own binary in the container
 # localhost/compiler, runs the check of each arm, runs each arm twice in each round as the user nobody on all cpus but one, and
 # writes one file bench/results/floor-<kind>-<compiler>-<set>-<UTC time>.json. The experiment ends within
 # EXPERIMENT_SECONDS.
-# usage: run.sh <heads|skip> <g++-16|clang++-23> <final_small|final_large>
+# usage: run.sh <heads|skip> <g++-16|clang++-23> <final_small|final_large|widths|calls>
 set -eu -o pipefail
-operation=${1:?usage: run.sh <heads|skip> <g++-16|clang++-23> <final_small|final_large>}
-compiler=${2:?usage: run.sh <heads|skip> <g++-16|clang++-23> <final_small|final_large>}
-arm_set=${3:?usage: run.sh <heads|skip> <g++-16|clang++-23> <final_small|final_large>}
+operation=${1:?usage: run.sh <heads|skip> <g++-16|clang++-23> <final_small|final_large|widths|calls>}
+compiler=${2:?usage: run.sh <heads|skip> <g++-16|clang++-23> <final_small|final_large|widths|calls>}
+arm_set=${3:?usage: run.sh <heads|skip> <g++-16|clang++-23> <final_small|final_large|widths|calls>}
+final_arms="before step_1b core core_again hand hand_wide hand_checked"
 case $arm_set in
-final_small) arms="before core core_again hand hand_wide hand_checked"; inputs="bytes01|bytes08|bytes16|cwt|deep|senml|tweet" ;;
-final_large) arms="before core core_again hand hand_wide hand_checked"; inputs="floats|floats64|ints|records|strings|twitter" ;;
-*) echo "the set of arms is final_small or final_large" >&2; exit 2 ;;
+final_small) arms=$final_arms; inputs="bytes01|bytes08|bytes16|cwt|deep|senml|tweet" ;;
+final_large) arms=$final_arms; inputs="floats|floats64|ints|records|strings|twitter" ;;
+widths)
+	arms="core core_again hand hand_checked form_comparisons form_one_byte form_one_and_eight form_low_bits"
+	inputs="senml|tweet|deep|records|ints|strings|floats" ;;
+calls)
+	arms="core core_again hand hand_checked form_inline form_not_constexpr"
+	inputs="bytes01|bytes08|bytes16|cwt|deep|senml|tweet|records|ints|strings" ;;
+*) echo "the set of arms is final_small, final_large, widths or calls" >&2; exit 2 ;;
 esac
 BEFORE_COMMIT=200bd3b0
+STEP_1B_COMMIT=a3b58014
 case $operation in heads | skip) ;; *) echo "the kind of work is heads or skip" >&2; exit 2 ;; esac
 case $compiler in g++-16 | clang++-23) ;; *) echo "the compiler is g++-16 or clang++-23" >&2; exit 2 ;; esac
 
@@ -48,9 +59,21 @@ flock 9
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 name=floor-$operation-$compiler-$arm_set
 run=/tmp/claude-0/floor-bench/$name-$stamp
-mkdir -p "$run/before"
+mkdir -p "$run/before" "$run/step_1b" "$run/forms"
 chmod 777 "$run"
 git -C "$repo" archive "$BEFORE_COMMIT" include | tar -x -C "$run/before"
+git -C "$repo" archive "$STEP_1B_COMMIT" include | tar -x -C "$run/step_1b"
+for arm in $arms; do
+	case $arm in
+	form_*)
+		form=${arm#form_}
+		mkdir "$run/forms/$form"
+		cp -r "$repo/include" "$run/forms/$form/include"
+		patch -s -d "$run/forms/$form" -p1 < "$here/forms/$form.patch"
+		head -n 1 "$here/forms/$form.patch" > "$run/forms/$form/what"
+		;;
+	esac
+done
 
 gate() {
 	local file=$1 busy
@@ -104,6 +127,7 @@ runs_ended=$SECONDS
 	echo "arms=$arms"
 	echo "inputs=$inputs"
 	echo "before_commit=$(git -C "$repo" rev-parse "$BEFORE_COMMIT")"
+	echo "step_1b_commit=$(git -C "$repo" rev-parse "$STEP_1B_COMMIT")"
 	echo "huge_pages_asked=${FLOOR_HUGE_PAGES:-0}"
 	echo "transparent_hugepage=$(cat /sys/kernel/mm/transparent_hugepage/enabled)"
 	echo "compiler_command=$compiler"

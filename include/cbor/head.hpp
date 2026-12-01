@@ -127,7 +127,7 @@ result<owning<item>> decode(std::string_view encoded);
 
 result<owning<item>> decode_cycles(std::string_view encoded);
 
-result<std::size_t> item_size(std::string_view encoded);
+constexpr result<std::size_t> item_size(std::string_view encoded);
 
 result<owning<item>> parse_edn(std::string_view text);
 

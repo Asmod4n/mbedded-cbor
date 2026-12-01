@@ -1,0 +1,21 @@
+the wide load and the shift, with the size of the argument from the two low bits of the initial byte
+--- a/include/cbor/core.hpp
++++ b/include/cbor/core.hpp
+@@ -307,6 +307,7 @@
+     static constexpr unsigned four_byte_argument = 26;
+     static constexpr unsigned eight_byte_argument = 27;
+     static constexpr unsigned indefinite_length = 31;
++    static constexpr unsigned argument_size_exponent_mask = 3;
+     static constexpr unsigned major_byte_string = 2;
+     static constexpr unsigned major_map = 5;
+     static constexpr unsigned major_simple = 7;
+@@ -375,7 +376,7 @@
+         return {std::move(c).skip(head::initial_byte_size), head{info, initial}};
+     if (info > head::eight_byte_argument) [[unlikely]]
+         return {refuse_head(initial), head{}};
+-    std::size_t const argument_size = std::size_t{1} << (info - head::one_byte_argument);
++    std::size_t const argument_size = std::size_t{1} << (initial & head::argument_size_exponent_mask);
+     unsigned const unused_bits = bits_per_byte * static_cast<unsigned>(sizeof(std::uint64_t) - argument_size);
+     fixed<head::widest_size> wide;
+     std::uint64_t argument;
+Only in b/include/cbor: core.hpp.orig

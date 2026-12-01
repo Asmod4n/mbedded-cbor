@@ -119,7 +119,7 @@ private:
 
     friend result<item> encoded_cbor_data_item(owning<item> const &tree, item tagged);
 
-    friend result<std::size_t> item_size(std::string_view encoded);
+    friend constexpr result<std::size_t> item_size(std::string_view encoded);
 
     template <class>
     friend class structs;

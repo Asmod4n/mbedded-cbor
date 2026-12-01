@@ -3,8 +3,8 @@
  * Holds every read of a byte of the library. A cursor goes over the bytes of the caller. It gives a block of
  * fixed size or a run of bytes after one comparison with the bytes left. A read that fails gives a failed
  * cursor, and the failed cursor holds the kind of the error. Reads the head of a data item. Keeps the count of
- * the items still to come under the bytes left. Reads a short input from a copy with zero bytes after it, so
- * that each of its heads is one wide read.
+ * the items still to come under the bytes left. Reads from a copy of the input at constant evaluation, where a
+ * char is not read as a byte. The copy has one byte more than the input, so that it is never empty.
  * https://www.rfc-editor.org/rfc/rfc8949#section-3
  */
 #pragma once
@@ -20,6 +20,7 @@
 #include <string_view>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include "error.hpp"
 
@@ -34,7 +35,6 @@ namespace detail
 {
 
 class budget;
-template <bool Padded>
 class cursor;
 
 inline constexpr std::size_t count_of_errors = static_cast<std::size_t>(error::sharedref_not_cyclic);
@@ -85,7 +85,6 @@ private:
 
     std::byte const *first_byte;
 
-    template <bool Padded>
     friend class cursor;
 
     template <std::size_t M>
@@ -115,15 +114,11 @@ private:
     std::byte const *first = zero_bytes<1>.data();
     std::byte const *last = zero_bytes<1>.data();
 
-    template <bool Padded>
     friend class cursor;
 };
 
 template <class Read>
-[[nodiscard]] constexpr auto read_with_new_budget(std::span<std::byte const> input, Read const &read) noexcept;
-
-template <class Read>
-[[nodiscard]] constexpr auto read_a_padded_copy(std::span<std::byte const> input, Read const &read) noexcept;
+[[nodiscard]] constexpr auto read_with_new_budget(std::string_view input, Read const &read) noexcept;
 
 class budget
 {
@@ -155,20 +150,12 @@ private:
     std::uint64_t work_left;
 
     template <class Read>
-    friend constexpr auto read_with_new_budget(std::span<std::byte const> input, Read const &read) noexcept;
-
-    template <class Read>
-    friend constexpr auto read_a_padded_copy(std::span<std::byte const> input, Read const &read) noexcept;
+    friend constexpr auto read_with_new_budget(std::string_view input, Read const &read) noexcept;
 };
 
-template <class T, bool Padded = false>
+template <class T>
 struct taken;
 
-inline constexpr std::size_t longest_input_of_a_padded_copy = 16;
-
-inline constexpr std::size_t padding_of_a_copy = sizeof(std::uint64_t);
-
-template <bool Padded>
 class cursor
 {
 public:
@@ -178,7 +165,6 @@ public:
     constexpr cursor &operator=(cursor &&) noexcept = default;
 
     [[nodiscard]] static constexpr cursor over(std::span<std::byte const> const input, budget &work) noexcept
-        requires(!Padded)
     {
         if (!work.spend(input.size())) [[unlikely]]
             return fail(error::too_little_data);
@@ -210,22 +196,21 @@ public:
     template <std::size_t N>
     [[nodiscard]] constexpr bool peek(fixed<N> &out) const noexcept
     {
-        static_assert(N >= 1 && N - 1 <= padding_of_a_copy, "The padding of a copy holds the block after one byte.");
-        if (left() < (Padded ? 1 : N)) [[unlikely]]
+        if (left() < N) [[unlikely]]
             return false;
         out = fixed<N>{at};
         return true;
     }
 
     template <std::size_t N>
-    [[nodiscard]] constexpr taken<fixed<N>, Padded> take() && noexcept;
+    [[nodiscard]] constexpr taken<fixed<N>> take() && noexcept;
 
-    [[nodiscard]] constexpr taken<bytes, Padded> take(std::uint64_t n) && noexcept;
+    [[nodiscard]] constexpr taken<bytes> take(std::uint64_t n) && noexcept;
 
     [[nodiscard]] constexpr cursor skip(std::uint64_t const n) && noexcept
     {
         if (left() < n) [[unlikely]]
-            return after_too_little_data();
+            return after_too_little_data(at, end);
         return {at + static_cast<std::size_t>(n), end};
     }
 
@@ -234,67 +219,55 @@ private:
     {
     }
 
-    [[nodiscard, gnu::cold]] constexpr cursor after_too_little_data() const noexcept
+    [[nodiscard, gnu::cold]] static constexpr cursor after_too_little_data(std::byte const *const a,
+                                                                          std::byte const *const e) noexcept
     {
-        return at != nullptr ? fail(error::too_little_data) : cursor{at, end};
+        return a != nullptr ? fail(error::too_little_data) : cursor{a, e};
     }
 
     std::byte const *at;
     std::byte const *end;
-
-    template <class Read>
-    friend constexpr auto read_a_padded_copy(std::span<std::byte const> input, Read const &read) noexcept;
 };
 
-template <class T, bool Padded>
+template <class T>
 struct taken {
-    cursor<Padded> rest;
+    cursor rest;
     T value;
 };
 
-template <bool Padded>
 template <std::size_t N>
-constexpr taken<fixed<N>, Padded> cursor<Padded>::take() && noexcept
+constexpr taken<fixed<N>> cursor::take() && noexcept
 {
     if (left() < N) [[unlikely]]
-        return {after_too_little_data(), fixed<N>{}};
-    return {cursor<Padded>{at + N, end}, fixed<N>{at}};
+        return {after_too_little_data(at, end), fixed<N>{}};
+    return {cursor{at + N, end}, fixed<N>{at}};
 }
 
-template <bool Padded>
-constexpr taken<bytes, Padded> cursor<Padded>::take(std::uint64_t const n) && noexcept
+constexpr taken<bytes> cursor::take(std::uint64_t const n) && noexcept
 {
     if (left() < n) [[unlikely]]
-        return {after_too_little_data(), bytes{}};
-    return {cursor<Padded>{at + static_cast<std::size_t>(n), end}, bytes{at, at + static_cast<std::size_t>(n)}};
+        return {after_too_little_data(at, end), bytes{}};
+    return {cursor{at + static_cast<std::size_t>(n), end}, bytes{at, at + static_cast<std::size_t>(n)}};
 }
 
 template <class Read>
-constexpr auto read_with_new_budget(std::span<std::byte const> const input, Read const &read) noexcept
+constexpr auto read_with_new_budget(std::string_view const input, Read const &read) noexcept
 {
-    static_assert(noexcept(read(std::declval<cursor<false>>(), std::declval<budget &>())),
+    static_assert(noexcept(read(std::declval<cursor>(), std::declval<budget &>())),
                   "A read of bytes throws nothing.");
     budget work{input.size()};
-    return read(cursor<false>::over(input, work), work);
-}
-
-template <class Read>
-constexpr auto read_a_padded_copy(std::span<std::byte const> const input, Read const &read) noexcept
-{
-    static_assert(noexcept(read(std::declval<cursor<true>>(), std::declval<budget &>())),
-                  "A read of bytes throws nothing.");
-    std::array<std::byte, longest_input_of_a_padded_copy + padding_of_a_copy> copy{};
-    std::size_t const size = std::min(input.size(), longest_input_of_a_padded_copy);
-    std::copy_n(input.begin(), size, copy.begin());
-    budget work{size};
-    return read(cursor<true>{copy.data(), copy.data() + size}, work);
+    if consteval {
+        std::vector<std::byte> copy(input.size() + zero_bytes<1>.size());
+        std::ranges::transform(input, copy.begin(), [](char const text) { return static_cast<std::byte>(text); });
+        return read(cursor::over(std::span(copy).first(input.size()), work), work);
+    }
+    return read(cursor::over(std::as_bytes(std::span(input)), work), work);
 }
 
 class pending
 {
 public:
-    template <bool Padded>
-    [[nodiscard]] constexpr bool add(std::uint64_t const count, cursor<Padded> const &c) noexcept
+    [[nodiscard]] constexpr bool add(std::uint64_t const count, cursor const &c) noexcept
     {
         std::uint64_t const left = c.left();
         if (count > left || items > left - count) [[unlikely]]
@@ -303,8 +276,7 @@ public:
         return true;
     }
 
-    template <bool Padded>
-    [[nodiscard]] constexpr bool add_pairs(std::uint64_t const count, cursor<Padded> const &c) noexcept
+    [[nodiscard]] constexpr bool add_pairs(std::uint64_t const count, cursor const &c) noexcept
     {
         if (count > c.left() / items_per_pair) [[unlikely]]
             return false;
@@ -363,92 +335,76 @@ struct head {
     }
 };
 
-template <bool Padded>
-[[nodiscard, gnu::cold]] constexpr taken<head, Padded> refuse_head(head const h) noexcept
+[[nodiscard, gnu::cold]] constexpr cursor refuse_head(std::uint8_t const initial) noexcept
 {
+    head const h{0, initial};
     bool const is_indefinite_length = h.info() == head::indefinite_length &&
                                       h.major() >= head::major_byte_string && h.major() <= head::major_map;
-    return {cursor<Padded>::fail(is_indefinite_length ? error::indefinite_length : error::syntax_error), head{}};
+    return cursor::fail(is_indefinite_length ? error::indefinite_length : error::syntax_error);
 }
 
-template <std::unsigned_integral Argument, bool Padded>
-[[nodiscard]] constexpr taken<head, Padded> read_argument_near_end(cursor<Padded> c,
-                                                                  std::uint8_t const initial) noexcept
+template <std::unsigned_integral Argument>
+[[nodiscard, gnu::always_inline]] constexpr std::uint64_t read_argument_near_end(cursor const &c) noexcept
 {
-    auto [rest, wire] = std::move(c).template take<sizeof(Argument)>();
-    if (!rest) [[unlikely]]
-        return {std::move(rest), head{}};
-    head const h{wire.template big_endian<Argument>(), initial};
-    if (h.is_reserved_simple_value()) [[unlikely]]
-        return refuse_head<Padded>(h);
-    return {std::move(rest), h};
+    fixed<head::initial_byte_size + sizeof(Argument)> exact;
+    if (!c.peek(exact)) [[unlikely]]
+        return 0;
+    return exact.template part<head::initial_byte_size, sizeof(Argument)>().template big_endian<Argument>();
 }
 
-template <bool Padded>
-[[nodiscard, gnu::cold, gnu::noinline]] constexpr taken<head, Padded> read_head_near_end(cursor<Padded> c) noexcept
+[[nodiscard, gnu::always_inline]] constexpr std::uint64_t read_argument_near_end(cursor const &c,
+                                                                              unsigned const info) noexcept
 {
-    auto [rest, first] = std::move(c).template take<head::initial_byte_size>();
-    if (!rest) [[unlikely]]
-        return {std::move(rest), head{}};
-    head const h{0, std::to_integer<std::uint8_t>(first.template byte<0>())};
-    unsigned const info = h.info();
-    if (info < head::one_byte_argument)
-        return {std::move(rest), head{info, h.initial}};
     if (info == head::one_byte_argument)
-        return read_argument_near_end<std::uint8_t>(std::move(rest), h.initial);
+        return read_argument_near_end<std::uint8_t>(c);
     if (info == head::two_byte_argument)
-        return read_argument_near_end<std::uint16_t>(std::move(rest), h.initial);
+        return read_argument_near_end<std::uint16_t>(c);
     if (info == head::four_byte_argument)
-        return read_argument_near_end<std::uint32_t>(std::move(rest), h.initial);
-    if (info == head::eight_byte_argument)
-        return read_argument_near_end<std::uint64_t>(std::move(rest), h.initial);
-    return refuse_head<Padded>(h);
+        return read_argument_near_end<std::uint32_t>(c);
+    return 0;
 }
 
-template <bool Padded>
-[[nodiscard, gnu::always_inline]] constexpr taken<head, Padded> read_head(cursor<Padded> c) noexcept
+[[nodiscard, gnu::always_inline]] constexpr taken<head> read_head(cursor c) noexcept
 {
-    fixed<head::widest_size> wide;
-    if (!c.peek(wide)) [[unlikely]]
-        return read_head_near_end(std::move(c));
-    std::uint8_t const initial = std::to_integer<std::uint8_t>(wide.byte<0>());
+    fixed<head::initial_byte_size> first;
+    if (!c.peek(first)) [[unlikely]]
+        return {std::move(c).skip(head::initial_byte_size), head{}};
+    std::uint8_t const initial = std::to_integer<std::uint8_t>(first.byte<0>());
     unsigned const info = initial & head::additional_information_mask;
     if (info < head::one_byte_argument)
         return {std::move(c).skip(head::initial_byte_size), head{info, initial}};
     if (info > head::eight_byte_argument) [[unlikely]]
-        return refuse_head<Padded>(head{0, initial});
+        return {refuse_head(initial), head{}};
     std::size_t const argument_size = std::size_t{1} << (info - head::one_byte_argument);
     unsigned const unused_bits = bits_per_byte * static_cast<unsigned>(sizeof(std::uint64_t) - argument_size);
-    head const h{wide.part<head::initial_byte_size, sizeof(std::uint64_t)>().big_endian<std::uint64_t>() >> unused_bits,
-                 initial};
-    cursor<Padded> rest = std::move(c).skip(head::initial_byte_size + argument_size);
-    if (Padded && !rest) [[unlikely]]
+    fixed<head::widest_size> wide;
+    std::uint64_t argument;
+    if (c.peek(wide)) [[likely]]
+        argument = wide.part<head::initial_byte_size, sizeof(std::uint64_t)>().big_endian<std::uint64_t>() >> unused_bits;
+    else
+        argument = read_argument_near_end(c, info);
+    head const h{argument, initial};
+    cursor rest = std::move(c).skip(head::initial_byte_size + argument_size);
+    if (!rest) [[unlikely]]
         return {std::move(rest), head{}};
     if (h.is_reserved_simple_value()) [[unlikely]]
-        return refuse_head<Padded>(h);
+        return {refuse_head(initial), head{}};
     return {std::move(rest), h};
 }
 
-static_assert(sizeof(cursor<false>) == 2 * sizeof(std::byte const *) && std::is_trivially_copyable_v<cursor<false>> &&
-                  !std::is_copy_constructible_v<cursor<false>> && !std::is_copy_assignable_v<cursor<false>> &&
-                  std::is_nothrow_move_constructible_v<cursor<false>> && std::is_nothrow_move_assignable_v<cursor<false>> &&
-                  sizeof(cursor<true>) == sizeof(cursor<false>) && !std::is_copy_constructible_v<cursor<true>>,
+static_assert(sizeof(cursor) == 2 * sizeof(std::byte const *) && std::is_trivially_copyable_v<cursor> &&
+                  !std::is_copy_constructible_v<cursor> && !std::is_copy_assignable_v<cursor> &&
+                  std::is_nothrow_move_constructible_v<cursor> && std::is_nothrow_move_assignable_v<cursor>,
               "A cursor is two pointers. It moves and has no copy.");
 static_assert(!std::is_constructible_v<fixed<head::widest_size>, std::span<std::byte const>> &&
                   !std::is_constructible_v<fixed<head::widest_size>, std::byte const *> &&
                   !std::is_constructible_v<bytes, std::byte const *, std::byte const *> &&
                   !std::is_constructible_v<bytes, std::span<std::byte const>> &&
-                  !std::is_constructible_v<cursor<false>, std::byte const *, std::byte const *> &&
-                  !std::is_constructible_v<cursor<true>, std::byte const *, std::byte const *> &&
-                  !std::is_constructible_v<cursor<true>, cursor<false>> && !std::is_constructible_v<cursor<false>, cursor<true>> &&
+                  !std::is_constructible_v<cursor, std::byte const *, std::byte const *> &&
                   !std::is_constructible_v<budget, std::size_t>,
-              "Only the core makes a block, a run of bytes, a cursor and a budget, and only over a padded copy a "
-              "padded cursor.");
-static_assert(head::widest_size - 1 <= padding_of_a_copy, "The padding of a copy holds the widest head after one byte.");
-static_assert(noexcept(read_head(std::declval<cursor<false>>())) && noexcept(read_head(std::declval<cursor<true>>())) &&
-                  noexcept(std::declval<cursor<false>>().take(std::uint64_t{})) &&
-                  noexcept(std::declval<cursor<false>>().skip(std::uint64_t{})) &&
-                  noexcept(cursor<false>::fail(error::too_little_data)),
+              "Only the core makes a block, a run of bytes, a cursor and a budget.");
+static_assert(noexcept(read_head(std::declval<cursor>())) && noexcept(std::declval<cursor>().take(std::uint64_t{})) &&
+                  noexcept(std::declval<cursor>().skip(std::uint64_t{})) && noexcept(cursor::fail(error::too_little_data)),
               "No read of the core throws.");
 
 }

@@ -1,0 +1,56 @@
+an argument of each size is taken by its own comparison and an exact load, with no wide load
+--- a/include/cbor/core.hpp
++++ b/include/cbor/core.hpp
+@@ -364,6 +364,18 @@
+     return 0;
+ }
+ 
++template <std::unsigned_integral Argument>
++[[nodiscard, gnu::always_inline]] constexpr taken<head> read_head_with(cursor c, std::uint8_t const initial) noexcept
++{
++    auto [rest, exact] = std::move(c).template take<head::initial_byte_size + sizeof(Argument)>();
++    if (!rest) [[unlikely]]
++        return {std::move(rest), head{}};
++    head const h{exact.template part<head::initial_byte_size, sizeof(Argument)>().template big_endian<Argument>(), initial};
++    if (sizeof(Argument) == sizeof(std::uint8_t) && h.is_reserved_simple_value()) [[unlikely]]
++        return {refuse_head(initial), head{}};
++    return {std::move(rest), h};
++}
++
+ [[nodiscard, gnu::always_inline]] constexpr taken<head> read_head(cursor c) noexcept
+ {
+     fixed<head::initial_byte_size> first;
+@@ -373,23 +385,16 @@
+     unsigned const info = initial & head::additional_information_mask;
+     if (info < head::one_byte_argument)
+         return {std::move(c).skip(head::initial_byte_size), head{info, initial}};
+-    if (info > head::eight_byte_argument) [[unlikely]]
++    if (info < head::four_byte_argument) {
++        if (info == head::one_byte_argument)
++            return read_head_with<std::uint8_t>(std::move(c), initial);
++        return read_head_with<std::uint16_t>(std::move(c), initial);
++    }
++    if (info == head::four_byte_argument)
++        return read_head_with<std::uint32_t>(std::move(c), initial);
++    if (info != head::eight_byte_argument) [[unlikely]]
+         return {refuse_head(initial), head{}};
+-    std::size_t const argument_size = std::size_t{1} << (info - head::one_byte_argument);
+-    unsigned const unused_bits = bits_per_byte * static_cast<unsigned>(sizeof(std::uint64_t) - argument_size);
+-    fixed<head::widest_size> wide;
+-    std::uint64_t argument;
+-    if (c.peek(wide)) [[likely]]
+-        argument = wide.part<head::initial_byte_size, sizeof(std::uint64_t)>().big_endian<std::uint64_t>() >> unused_bits;
+-    else
+-        argument = read_argument_near_end(c, info);
+-    head const h{argument, initial};
+-    cursor rest = std::move(c).skip(head::initial_byte_size + argument_size);
+-    if (!rest) [[unlikely]]
+-        return {std::move(rest), head{}};
+-    if (h.is_reserved_simple_value()) [[unlikely]]
+-        return {refuse_head(initial), head{}};
+-    return {std::move(rest), h};
++    return read_head_with<std::uint64_t>(std::move(c), initial);
+ }
+ 
+ static_assert(sizeof(cursor) == 2 * sizeof(std::byte const *) && std::is_trivially_copyable_v<cursor> &&
+Only in b/include/cbor: core.hpp.orig

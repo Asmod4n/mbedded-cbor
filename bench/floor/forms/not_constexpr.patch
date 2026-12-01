@@ -1,0 +1,52 @@
+cbor::item_size and the function under it are inline functions and not constexpr functions
+--- a/include/cbor/head.hpp
++++ b/include/cbor/head.hpp
+@@ -127,7 +127,7 @@
+ 
+ result<owning<item>> decode_cycles(std::string_view encoded);
+ 
+-constexpr result<std::size_t> item_size(std::string_view encoded);
++result<std::size_t> item_size(std::string_view encoded);
+ 
+ result<owning<item>> parse_edn(std::string_view text);
+ 
+--- a/include/cbor/item_size.hpp
++++ b/include/cbor/item_size.hpp
+@@ -83,7 +83,7 @@
+         }
+     }
+ 
+-    static constexpr std::expected<std::size_t, error> item_size_or_error(std::string_view const encoded) noexcept
++    static std::expected<std::size_t, error> item_size_or_error(std::string_view const encoded) noexcept
+     {
+         auto const size_of_the_item = [size = encoded.size()] [[gnu::always_inline]] (
+                                           cursor c, budget &) noexcept -> std::expected<std::size_t, error> {
+@@ -95,7 +95,7 @@
+         return read_with_new_budget(encoded, size_of_the_item);
+     }
+ 
+-    friend constexpr result<std::size_t> cbor::item_size(std::string_view encoded);
++    friend result<std::size_t> cbor::item_size(std::string_view encoded);
+ 
+     friend class cbor::sequence;
+ 
+@@ -127,7 +127,7 @@
+  *
+  * @ingroup tools
+  */
+-constexpr result<std::size_t> item_size(std::string_view const encoded)
++inline result<std::size_t> item_size(std::string_view const encoded)
+ {
+     return result<std::size_t>(detail::well_formedness::item_size_or_error(encoded));
+ }
+--- a/include/cbor/result.hpp
++++ b/include/cbor/result.hpp
+@@ -119,7 +119,7 @@
+ 
+     friend result<item> encoded_cbor_data_item(owning<item> const &tree, item tagged);
+ 
+-    friend constexpr result<std::size_t> item_size(std::string_view encoded);
++    friend result<std::size_t> item_size(std::string_view encoded);
+ 
+     template <class>
+     friend class structs;

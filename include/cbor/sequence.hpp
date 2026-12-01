@@ -8,7 +8,6 @@
 #include <expected>
 #include <iterator>
 #include <memory>
-#include <span>
 #include <string_view>
 #include <utility>
 
@@ -112,7 +111,7 @@ public:
             if (!size) [[unlikely]]
                 return value_type(std::unexpect, size.error());
             return value_type(detail::read_with_new_budget(
-                std::as_bytes(std::span(bytes)), [item_size = *size](detail::cursor<false> c, detail::budget &) noexcept {
+                bytes, [item_size = *size](detail::cursor c, detail::budget &) noexcept {
                     return std::move(c).take(item_size).value.text();
                 }));
         }
@@ -121,9 +120,9 @@ public:
         iterator &operator++()
         {
             bytes = detail::read_with_new_budget(
-                std::as_bytes(std::span(bytes)),
-                [passed = size.value_or(bytes.size())](detail::cursor<false> c, detail::budget &) noexcept {
-                    detail::cursor<false> rest = std::move(c).skip(passed);
+                bytes,
+                [passed = size.value_or(bytes.size())](detail::cursor c, detail::budget &) noexcept {
+                    detail::cursor rest = std::move(c).skip(passed);
                     std::size_t const left = rest.left();
                     return std::move(rest).take(left).value.text();
                 });
