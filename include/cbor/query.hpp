@@ -230,7 +230,7 @@ class path
         std::span<selector const> selectors;
         std::span<logical_expr const> expressions;
         std::string_view keys;
-        std::vector<std::expected<std::vector<lazy>, error>> const *absolute_nodelists;
+        std::span<std::expected<std::vector<lazy>, error> const> absolute_nodelists;
     };
 
     static constexpr bool name_first(char const c)
@@ -1740,13 +1740,13 @@ inline std::expected<bool, error> path::value_less(lazy const &a, lazy const &b)
 
 inline std::expected<path::comparable, error> path::length_of(comparable const &argument)
 {
-    lazy const *const node = std::get_if<lazy>(&argument);
-    if (node == nullptr)
+    if (!std::holds_alternative<lazy>(argument))
         return std::monostate{};
+    lazy const &node = std::get<lazy>(argument);
     return detail::read_with_new_budget(
-        node->top_level.encoded,
-        [node](detail::cursor, detail::budget &work) -> std::expected<comparable, error> {
-            auto const [rest, found] = resolved_of(*node, work);
+        node.top_level.encoded,
+        [&node](detail::cursor, detail::budget &work) -> std::expected<comparable, error> {
+            auto const [rest, found] = resolved_of(node, work);
             if (!rest) [[unlikely]]
                 return std::unexpected(rest.kind());
             if (found.h.major == major_type::array || found.h.major == major_type::map)
@@ -1793,7 +1793,7 @@ inline std::expected<path::comparable, error> path::comparable_value(query_view 
         std::expected<std::vector<lazy>, error> relative;
         if (q.relative)
             relative = apply_segments(v, q.first, q.second, current, root);
-        auto const &nodes = q.relative ? relative : (*v.absolute_nodelists)[at];
+        auto const &nodes = q.relative ? relative : v.absolute_nodelists[at];
         if (!nodes) [[unlikely]]
             return std::unexpected(nodes.error());
         if (e.kind == logical_expr::kind::count)
@@ -1838,7 +1838,7 @@ inline std::expected<bool, error> path::test_expression(query_view const v, std:
         std::expected<std::vector<lazy>, error> relative;
         if (e.relative)
             relative = apply_segments(v, e.first, e.second, current, root);
-        auto const &nodes = e.relative ? relative : (*v.absolute_nodelists)[at];
+        auto const &nodes = e.relative ? relative : v.absolute_nodelists[at];
         if (!nodes) [[unlikely]]
             return std::unexpected(nodes.error());
         return !nodes->empty();
@@ -1956,7 +1956,7 @@ inline std::expected<std::vector<lazy>, error> path::walk_query(query_view const
 {
     root.throw_logic_error_if_no_top_level("cbor::at_path: the lazy holds no top-level item");
     std::vector<std::expected<std::vector<lazy>, error>> absolute_nodelists(v.expressions.size());
-    query_view const with_nodelists{v.segments, v.selectors, v.expressions, v.keys, &absolute_nodelists};
+    query_view const with_nodelists{v.segments, v.selectors, v.expressions, v.keys, absolute_nodelists};
     for (std::size_t i = 0; i < v.expressions.size(); ++i)
         if (v.expressions[i].kind == logical_expr::kind::filter_query && !v.expressions[i].relative)
             absolute_nodelists[i] =
@@ -2045,10 +2045,11 @@ inline std::expected<std::optional<path::exact_number>, error> path::number_in(l
 
 inline std::expected<bool, error> path::compared(comparison_op const op, comparable const &a, comparable const &b)
 {
-    auto const order = [](comparable const &x, comparable const &y) -> std::expected<std::partial_ordering, error> {
+    auto const order = [](comparable const &x,
+                          comparable const &y) -> std::expected<std::partial_ordering, error> {
         auto const number = [](comparable const &c) -> std::expected<std::optional<exact_number>, error> {
-            if (auto const *const n = std::get_if<std::uint64_t>(&c))
-                return exact_number{false, true, false, *n, 0.0};
+            if (std::holds_alternative<std::uint64_t>(c))
+                return exact_number{false, true, false, std::get<std::uint64_t>(c), 0.0};
             return number_in(std::get<lazy>(c));
         };
         auto const m = number(x);
