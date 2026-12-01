@@ -46,12 +46,13 @@ namespace detail
 
 class well_formedness
 {
+    template <bool Checked = true>
     [[nodiscard, gnu::always_inline]] static constexpr cursor skip_item(cursor c) noexcept
     {
-        return skip_item(std::move(c), [](std::uint64_t) noexcept {});
+        return skip_item<Checked>(std::move(c), [](std::uint64_t) noexcept {});
     }
 
-    template <class SeeTag>
+    template <bool Checked = true, class SeeTag>
     [[nodiscard, gnu::always_inline]] static constexpr cursor skip_item(cursor c, SeeTag const &see_tag) noexcept(
         noexcept(see_tag(std::uint64_t{})))
     {
@@ -62,14 +63,14 @@ class well_formedness
                 return std::move(rest);
             auto const major = static_cast<major_type>(h.major());
             if (major == major_type::byte_string || major == major_type::text_string) {
-                if (error const exceeded = validity::check_argument<true>(major, h.argument).error_or(error{});
+                if (error const exceeded = validity::check_argument<Checked>(major, h.argument).error_or(error{});
                     exceeded != error{}) [[unlikely]]
                     return cursor::fail(exceeded);
                 c = std::move(rest).skip(h.argument);
                 if (!c) [[unlikely]]
                     return c;
             } else if (major == major_type::array || major == major_type::map) {
-                if (error const exceeded = validity::check_argument<true>(major, h.argument).error_or(error{});
+                if (error const exceeded = validity::check_argument<Checked>(major, h.argument).error_or(error{});
                     exceeded != error{}) [[unlikely]]
                     return cursor::fail(exceeded);
                 bool const fits = major == major_type::map ? open.add_pairs(h.argument, rest)
@@ -111,6 +112,8 @@ class well_formedness
 
     template <bool Reflected>
     friend class basic_generic;
+
+    friend class reflection;
 };
 
 }

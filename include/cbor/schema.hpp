@@ -2597,22 +2597,6 @@ class reflection
         return r;
     }
 
-    template <class Root>
-    static std::expected<void, error> undefined_items_valid(std::string_view const encoded, detail::directory const dir,
-                                                            std::size_t const base, std::size_t const count)
-    {
-        for (std::size_t k = 0; k < count; ++k) {
-            auto const bounds = read_item_bounds<Root, true, false>(encoded, dir, base + k);
-            if (!bounds) [[unlikely]]
-                return std::unexpected(bounds.error());
-            if (bounds->end - bounds->at != 1 ||
-                encoded[bounds->at] != detail::heads::initial_byte(major_type::simple, std::to_underlying(simple_value::undefined)))
-                [[unlikely]]
-                return std::unexpected(error::incorrect_type);
-        }
-        return {};
-    }
-
     template <class Root, class E, bool Verified>
     CBOR_ALWAYS_INLINE static std::expected<std::size_t, error> record_base(std::span<char const, fixed_size<E, Root>()> const record)
     {
@@ -2707,35 +2691,533 @@ class reflection
         return detail::directory{at, std::min(entries, (encoded.size() - at) / sizeof(std::uint32_t)), *end};
     }
 
+    template <std::size_t N>
+    [[nodiscard, gnu::always_inline]] static fixed<N> block_at(cursor const &message, budget &work,
+                                                              std::size_t const at) noexcept
+    {
+        return message.again(message.left(), work).skip(at).template take<N>().value;
+    }
+
+    template <class T>
+    static T read_fixed_value(fixed<fixed_size<T, T>()> const field) noexcept
+    {
+        using U = std::remove_cv_t<T>;
+        constexpr std::size_t size = fixed_size<T, T>();
+        auto const head = std::to_integer<unsigned char>(field.template byte<0>());
+        if constexpr (std::same_as<U, bool>) {
+            return (head & 1) != 0;
+        } else if constexpr (has_fixed_underlying_type<U>) {
+            return static_cast<U>(read_fixed_value<std::underlying_type_t<U>>(field));
+#ifdef CBOR_HAS_INT128
+        } else if constexpr (std::same_as<U, int128> || std::same_as<U, uint128>) {
+            uint128 const magnitude = read_unsigned128(field.template part<size - sizeof(U), sizeof(U)>());
+            if constexpr (std::same_as<U, int128>) {
+                uint128 const sign = -static_cast<uint128>(head & 1);
+                return static_cast<U>(magnitude ^ sign);
+            } else {
+                return magnitude;
+            }
+#endif
+        } else if constexpr (std::unsigned_integral<U>) {
+            return field.template part<size - sizeof(U), sizeof(U)>().template big_endian<U>();
+        } else if constexpr (std::signed_integral<U>) {
+            using M = std::make_unsigned_t<U>;
+            M const sign = static_cast<M>(-static_cast<M>((head >> rfc8949::additional_information_bits) & 1));
+            return static_cast<U>(field.template part<size - sizeof(M), sizeof(M)>().template big_endian<M>() ^ sign);
+        } else {
+            using B = decltype(float_bits(U{}));
+#if defined(CBOR_HAS_INT128) && defined(__STDCPP_FLOAT128_T__)
+            if constexpr (std::same_as<B, uint128>) {
+                auto const bits = read_unsigned128(field.template part<size - sizeof(B), sizeof(B)>());
+                return static_cast<U>(std::bit_cast<std::float128_t>(bits));
+            } else
+#endif
+            {
+                auto const bits = field.template part<size - sizeof(B), sizeof(B)>().template big_endian<B>();
+#if defined(__STDCPP_FLOAT16_T__)
+                using F = std::conditional_t<sizeof(B) == sizeof(std::uint16_t), std::float16_t,
+                                             std::conditional_t<sizeof(B) == sizeof(std::uint32_t), float,
+                                                                double>>;
+#if defined(__STDCPP_BFLOAT16_T__)
+                if constexpr (std::same_as<U, std::bfloat16_t>)
+                    if (static_cast<std::uint16_t>(bits) == 0)
+                        return std::bit_cast<std::bfloat16_t>(static_cast<std::uint16_t>(bits >> std::numeric_limits<std::uint16_t>::digits));
+#endif
+                return static_cast<U>(std::bit_cast<F>(bits));
+#else
+                if constexpr (sizeof(B) == sizeof(std::uint16_t))
+                    return static_cast<U>(detail::ieee754::float_decode_binary16(bits));
+                else
+                    return static_cast<U>(
+                        std::bit_cast<std::conditional_t<sizeof(B) == sizeof(std::uint32_t), float,
+                                                         double>>(bits));
+#endif
+            }
+        }
+    }
+
+#ifdef CBOR_HAS_INT128
+    static uint128 read_unsigned128(fixed<sizeof(uint128)> const field) noexcept
+    {
+        auto const high = static_cast<uint128>(
+            field.template part<0, sizeof(std::uint64_t)>().template big_endian<std::uint64_t>());
+        auto const low = static_cast<uint128>(
+            field.template part<sizeof(std::uint64_t), sizeof(std::uint64_t)>().template big_endian<std::uint64_t>());
+        return high << std::numeric_limits<std::uint64_t>::digits | low;
+    }
+#endif
+
+    template <class Root, class A, std::size_t N>
+    [[gnu::always_inline]] static bool item_head_valid(fixed<N> const field) noexcept
+    {
+        if constexpr (has_describe_members<A>) {
+            return class_tag_valid<Root, A>(field);
+        } else {
+            static constexpr item_heads h = item_heads_of<A>();
+            static_assert(N >= h.size, "The field must hold the whole head.");
+            return std::ranges::any_of(std::span(h.prefixes).first(h.count), [field](auto const &prefix) {
+                return field.template part<0, h.size>() == std::span(prefix).template first<h.size>();
+            });
+        }
+    }
+
+    template <class T>
+    [[gnu::always_inline]] static bool fixed_head_valid(fixed<fixed_size<T, T>()> const field) noexcept
+    {
+        return item_head_valid<void, std::remove_cv_t<T>>(field);
+    }
+
+    template <class Root, class U, std::size_t N>
+    [[gnu::always_inline]] static bool class_tag_valid(fixed<N> const field) noexcept
+    {
+        constexpr std::size_t n = detail::heads::head_size(*tag_number_of<U>());
+        static_assert(N >= n, "The field must hold the whole tag head.");
+        static_assert(zero_initialized<Root, U>().size() >= n, "The zero-initialized encoding must hold the whole tag head.");
+        std::span<char const, n> const expected = zero_initialized<Root, U>().template first<n>();
+        return field.template part<0, n>() == expected;
+    }
+
+    template <class Root, class U>
+    [[gnu::always_inline]] static bool presence_head_valid(fixed<fixed_size<U, Root>()> const field) noexcept
+    {
+        char const present = std::to_integer<char>(field.template byte<1>());
+        return std::to_integer<char>(field.template byte<0>()) == zero_initialized<Root, U>().front() &&
+               (present == detail::heads::initial_byte(major_type::simple, std::to_underlying(simple_value::true_value)) ||
+                present == detail::heads::initial_byte(major_type::simple, std::to_underlying(simple_value::false_value)));
+    }
+
+    template <class Root, class U>
+    [[gnu::always_inline]] static bool fixed_length_head_valid(fixed<fixed_size<U, Root>()> const field) noexcept
+    {
+        constexpr std::size_t head = detail::heads::head_size(fixed_length<U>::value);
+        static_assert(zero_initialized<Root, U>().size() >= head, "The zero-initialized encoding must hold the whole head.");
+        std::span<char const, head> const expected = zero_initialized<Root, U>().template first<head>();
+        return field.template part<0, head>() == expected;
+    }
+
+    struct element_bytes {
+        cursor bytes;
+        std::size_t count;
+    };
+
+    struct alternative_bytes {
+        cursor bytes;
+        std::size_t index;
+    };
+
+    [[nodiscard, gnu::cold]] static error error_of_refused_field(cursor field) noexcept
+    {
+        auto [rest, h] = read_head(std::move(field));
+        if (rest && static_cast<major_type>(h.major()) == major_type::tag &&
+            detail::validity::tag_refused_by_value_types(h.argument))
+            return error::invalid_tag;
+        return error::incorrect_type;
+    }
+
+    [[nodiscard, gnu::cold]] static taken<element_bytes> no_elements(error const refused) noexcept
+    {
+        return {cursor::fail(refused), element_bytes{cursor::fail(refused), 0}};
+    }
+
+    template <class Root, bool Verified = true>
+    [[nodiscard, gnu::always_inline]] static std::expected<std::size_t, error>
+    read_shared_index(fixed<dynamic_type_sizes> const field, budget &work) noexcept
+    {
+        constexpr std::size_t first = first_item_index_of<Root>() - shared_first;
+        auto const info = std::to_integer<unsigned char>(field.template byte<1>());
+        if constexpr (Verified)
+            if (std::to_integer<char>(field.template byte<0>()) != reference_tag_byte ||
+                (info & static_cast<unsigned char>(~(1 << rfc8949::additional_information_bits))) != std::to_underlying(rfc8949::additional_information::four_byte_argument))
+                [[unlikely]]
+                return std::unexpected(error_of_refused_field(field.again(work)));
+        std::size_t const m = 2 * std::size_t{field.template part<2, sizeof(std::uint32_t)>().template big_endian<std::uint32_t>()} + ((info >> rfc8949::additional_information_bits) & 1);
+        if constexpr (Verified)
+            if (m < first) [[unlikely]]
+                return std::unexpected(error::unpopulated_table_index);
+        return m - first;
+    }
+
+    template <class Root, class S, bool Verified = true>
+    [[nodiscard, gnu::always_inline]] static taken<element_bytes> read_fixed_array(cursor item) noexcept
+    {
+        static constexpr auto head = fixed_array_head<Root, S>();
+        constexpr std::size_t data = head.size() + sizeof(std::uint32_t);
+        fixed<data> block;
+        if (!item.peek(block)) [[unlikely]]
+            return no_elements(error::too_little_data);
+        if constexpr (Verified)
+            if (!(block.template part<0, head.size()>() == std::span<char const, head.size()>(head))) [[unlikely]]
+                return no_elements(error_of_refused_field(std::move(item)));
+        std::size_t const length =
+            block.template part<head.size(), sizeof(std::uint32_t)>().template big_endian<std::uint32_t>();
+        auto [rest, bytes_of_elements] = std::move(item).skip(data).enter(length);
+        if (!rest) [[unlikely]]
+            return {std::move(rest), element_bytes{std::move(bytes_of_elements), 0}};
+        error refused{};
+        if constexpr (Verified)
+            refused = detail::validity::check_whole_elements(length, fixed_width<S>()).error_or(error{});
+        if (refused == error{})
+            refused = detail::validity::check_argument<true>(major_type::byte_string, length).error_or(error{});
+        if (refused != error{}) [[unlikely]]
+            return no_elements(refused);
+        return {std::move(rest), element_bytes{std::move(bytes_of_elements), length / fixed_width<S>()}};
+    }
+
+    template <class M, bool Verified = true>
+    [[gnu::always_inline]] static std::expected<M, error> read_fixed_leaf(fixed<sizeof(fixed_leaf_t<M>)> const in) noexcept
+    {
+        using L = fixed_leaf_t<M>;
+        L const value = in.template little_endian<L>();
+        if constexpr (std::same_as<M, bool>) {
+            if constexpr (Verified)
+                if (value > 1) [[unlikely]]
+                    return std::unexpected(error::incorrect_type);
+            return value != 0;
+        } else {
+            return static_cast<M>(value);
+        }
+    }
+
+    template <class Root, major_type Major, class E, bool Verified = true>
+    [[nodiscard, gnu::always_inline]] static taken<element_bytes> read_item_reference(cursor item,
+                                                                                 std::size_t const element) noexcept
+    {
+        if constexpr (fixed_struct_valid<E>()) {
+            return read_fixed_array<Root, E, Verified>(std::move(item));
+        } else if constexpr (is_typed_array_element<E>) {
+            static_assert(detail::validity::typed_array_element_size(typed_array_tag<E>()) == sizeof(E),
+                          "The elements of the typed array tag of E are sizeof(E) bytes.");
+            static constexpr std::array head{
+                detail::heads::initial_byte(major_type::tag,
+                                    std::to_underlying(rfc8949::additional_information::one_byte_argument)),
+                static_cast<char>(typed_array_tag<E>()),
+                detail::heads::initial_byte(major_type::byte_string,
+                                    std::to_underlying(rfc8949::additional_information::four_byte_argument))};
+            fixed<typed_array_head> block;
+            if (!item.peek(block)) [[unlikely]]
+                return no_elements(error::too_little_data);
+            if constexpr (Verified)
+                if (!(block.template part<0, head.size()>() == std::span<char const, head.size()>(head))) [[unlikely]]
+                    return no_elements(error_of_refused_field(std::move(item)));
+            std::size_t const size =
+                block.template part<head.size(), sizeof(std::uint32_t)>().template big_endian<std::uint32_t>();
+            auto [rest, bytes_of_elements] = std::move(item).skip(typed_array_head).enter(size);
+            if (!rest) [[unlikely]]
+                return {std::move(rest), element_bytes{std::move(bytes_of_elements), 0}};
+            error refused{};
+            if constexpr (Verified)
+                if (!detail::validity::check_typed_array(typed_array_tag<E>(), size)) [[unlikely]]
+                    refused = error::inadmissible_type_for_tag_content;
+            if (refused == error{})
+                refused = detail::validity::check_argument<true>(major_type::byte_string, size).error_or(error{});
+            if (refused != error{}) [[unlikely]]
+                return no_elements(refused);
+            return {std::move(rest), element_bytes{std::move(bytes_of_elements), size / sizeof(E)}};
+        } else {
+            fixed<item_head> block;
+            if (!item.peek(block)) [[unlikely]]
+                return no_elements(error::too_little_data);
+            if constexpr (Verified)
+                if (std::to_integer<char>(block.template byte<0>()) !=
+                    detail::heads::initial_byte(Major,
+                                        std::to_underlying(rfc8949::additional_information::four_byte_argument)))
+                    [[unlikely]]
+                    return no_elements(error_of_refused_field(std::move(item)));
+            std::size_t const length = block.template part<detail::heads::initial_byte_size, sizeof(std::uint32_t)>()
+                                           .template big_endian<std::uint32_t>();
+            auto const size = detail::validity::checked_mul(length, element);
+            if (!size) [[unlikely]]
+                return no_elements(error::too_little_data);
+            auto [rest, bytes_of_elements] = std::move(item).skip(item_head).enter(*size);
+            if (!rest) [[unlikely]]
+                return {std::move(rest), element_bytes{std::move(bytes_of_elements), 0}};
+            if (error const refused = detail::validity::check_argument<true>(Major, length).error_or(error{});
+                refused != error{}) [[unlikely]]
+                return no_elements(refused);
+            return {std::move(rest), element_bytes{std::move(bytes_of_elements), length}};
+        }
+    }
+
+    [[gnu::always_inline]] static std::size_t directory_entry(cursor const &message, budget &work,
+                                                             detail::directory const dir, std::size_t const j) noexcept
+    {
+        return block_at<sizeof(std::uint32_t)>(message, work, dir.at + sizeof(std::uint32_t) * j)
+            .template big_endian<std::uint32_t>();
+    }
+
+    template <class Root, bool Verified, bool InRoot>
+    [[nodiscard, gnu::always_inline]] static cursor read_item_bounds(cursor const &message, budget &work,
+                                                                     detail::directory const dir,
+                                                                     std::size_t const j) noexcept
+    {
+        if constexpr (Verified || !InRoot)
+            if (!detail::validity::check_index(j, dir.count)) [[unlikely]]
+                return cursor::fail(error::unpopulated_table_index);
+        std::size_t const item = directory_entry(message, work, dir, j);
+        std::size_t end = dir.end;
+        std::size_t first = dir.at + sizeof(std::uint32_t) * reference_count<Root>();
+        if constexpr (Verified) {
+            first = dir.at + sizeof(std::uint32_t) * dir.count;
+            if (j + 1 < dir.count)
+                end = directory_entry(message, work, dir, j + 1);
+        }
+        if (error const outside = detail::validity::check_subrange(item, end, first, dir.end).error_or(error{});
+            outside != error{}) [[unlikely]]
+            return cursor::fail(outside);
+        return message.again(end, work).skip(item);
+    }
+
+    template <class Root, major_type Major, class E, bool Verified, bool InRoot>
+    [[nodiscard, gnu::always_inline]] static element_bytes read_item(cursor const &message, budget &work,
+                                                                detail::directory const dir, std::size_t const j,
+                                                                std::size_t const element) noexcept
+    {
+        cursor item = read_item_bounds<Root, Verified, InRoot>(message, work, dir, j);
+        if (!item) [[unlikely]]
+            return {std::move(item), 0};
+        auto [rest, read] = read_item_reference<Root, Major, E, Verified>(std::move(item), element);
+        if (!rest) [[unlikely]]
+            return {std::move(rest), 0};
+        if constexpr (Verified)
+            if (rest.left() != 0) [[unlikely]]
+                return {cursor::fail(error::syntax_error), 0};
+        return {std::move(read.bytes), read.count};
+    }
+
+    template <class Root, bool Verified>
+    [[nodiscard, gnu::always_inline]] static error check_reference_index(fixed<dynamic_type_sizes> const field,
+                                                                         budget &work, std::size_t const j) noexcept
+    {
+        if constexpr (Verified) {
+            auto const read = read_shared_index<Root, true>(field, work);
+            if (!read) [[unlikely]]
+                return read.error();
+            if (*read != j) [[unlikely]]
+                return error::unpopulated_table_index;
+        } else {
+            static_cast<void>(field);
+            static_cast<void>(work);
+            static_cast<void>(j);
+        }
+        return error{};
+    }
+
+    template <class Root, major_type Major, class E = void, bool Verified = true, bool InRoot = false>
+    [[nodiscard, gnu::always_inline]] static element_bytes read_reference(cursor const &message, budget &work,
+                                                                     fixed<dynamic_type_sizes> const field,
+                                                                     detail::directory const dir, std::size_t const j,
+                                                                     std::size_t const element) noexcept
+    {
+        if (error const refused = check_reference_index<Root, Verified>(field, work, j); refused != error{}) [[unlikely]]
+            return {cursor::fail(refused), 0};
+        return read_item<Root, Major, E, Verified, InRoot>(message, work, dir, j, element);
+    }
+
+    template <class Root, class V, std::size_t K = 0>
+    [[nodiscard, gnu::always_inline]] static taken<alternative_bytes>
+    read_variant_item(cursor item, error const fault = error::incorrect_type) noexcept
+    {
+        if constexpr (K == std::variant_size_v<V>) {
+            error const refused = fault == error::incorrect_type ? error_of_refused_field(std::move(item)) : fault;
+            return {cursor::fail(refused), alternative_bytes{cursor::fail(refused), K}};
+        } else {
+            using A = std::remove_cv_t<std::variant_alternative_t<K, V>>;
+            constexpr std::size_t n = item_heads_of<A>().size;
+            fixed<n> block;
+            if (!item.peek(block)) [[unlikely]]
+                return read_variant_item<Root, V, K + 1>(std::move(item), error::too_little_data);
+            if (!item_head_valid<Root, A>(block))
+                return read_variant_item<Root, V, K + 1>(std::move(item), fault);
+            if constexpr (is_string_alternative<A>) {
+                auto [rest, read] =
+                    read_item_reference<Root, is_text_range<A> ? major_type::text_string : major_type::byte_string, void,
+                                        false>(std::move(item), 1);
+                return {std::move(rest), alternative_bytes{std::move(read.bytes), K}};
+            } else {
+                auto [rest, record] = std::move(item).enter(fixed_size<A, Root>());
+                return {std::move(rest), alternative_bytes{std::move(record), K}};
+            }
+        }
+    }
+
+    template <class Root, class V, bool Verified = true, bool InRoot = false>
+    [[nodiscard, gnu::always_inline]] static alternative_bytes
+    read_variant_reference(cursor const &message, budget &work, fixed<dynamic_type_sizes> const field,
+                           detail::directory const dir, std::size_t const j) noexcept
+    {
+        if (error const refused = check_reference_index<Root, Verified>(field, work, j); refused != error{}) [[unlikely]]
+            return {cursor::fail(refused), 0};
+        cursor item = read_item_bounds<Root, Verified, InRoot>(message, work, dir, j);
+        if (!item) [[unlikely]]
+            return {std::move(item), 0};
+        auto [rest, read] = read_variant_item<Root, V>(std::move(item));
+        if (!rest) [[unlikely]]
+            return {std::move(rest), 0};
+        if constexpr (Verified)
+            if (rest.left() != 0) [[unlikely]]
+                return {cursor::fail(error::syntax_error), 0};
+        return {std::move(read.bytes), read.index};
+    }
+
+    template <class Root>
+    [[nodiscard]] static error undefined_items_valid(cursor const &message, budget &work, detail::directory const dir,
+                                                     std::size_t const base, std::size_t const count) noexcept
+    {
+        for (std::size_t k = 0; k < count; ++k) {
+            cursor item = read_item_bounds<Root, true, false>(message, work, dir, base + k);
+            if (!item) [[unlikely]]
+                return item.kind();
+            fixed<detail::heads::initial_byte_size> only;
+            if (item.left() != detail::heads::initial_byte_size || !item.peek(only) ||
+                std::to_integer<char>(only.template byte<0>()) !=
+                    detail::heads::initial_byte(major_type::simple, std::to_underlying(simple_value::undefined)))
+                [[unlikely]]
+                return error::incorrect_type;
+        }
+        return error{};
+    }
+
     template <class T, description_place D>
-    static std::expected<void, error> packing_valid(std::string_view const encoded)
+    static bool packing_prefix_valid(cursor const &message) noexcept
+    {
+        static constexpr auto prefix = packing_prefix_of<T, D>();
+        constexpr std::size_t head = directory_head_at<T, D>();
+        fixed<head + detail::heads::initial_byte_size> block;
+        return message.peek(block) &&
+               block.template part<0, table_count_at>() == std::span(prefix).template first<table_count_at>() &&
+               block.template part<table_count_end, prefix.size() - table_count_end>() ==
+                   std::span<char const, prefix.size() - table_count_end>(
+                       std::span(prefix).template subspan<table_count_end>()) &&
+               std::to_integer<char>(block.template byte<head>()) ==
+                   detail::heads::initial_byte(
+                       major_type::byte_string,
+                       std::to_underlying(rfc8949::additional_information::four_byte_argument));
+    }
+
+    template <class T, description_place D>
+    static bool packing_prefix_contradicted(cursor const &message, budget &work) noexcept
+    {
+        static constexpr auto prefix = packing_prefix_of<T, D>();
+        constexpr std::size_t head = directory_head_at<T, D>();
+        auto const differs = [&message, &work](std::size_t const from, std::size_t const to) {
+            std::size_t const until = std::min(to, message.left());
+            if (from >= until)
+                return false;
+            bytes const part = message.again(until, work).skip(from).take(until - from).value;
+            return part.text() != std::string_view(prefix.begin(), prefix.end()).substr(from, until - from);
+        };
+        fixed<detail::heads::initial_byte_size> at_head;
+        return differs(0, table_count_at) || differs(table_count_end, prefix.size()) ||
+               (head < message.left() && message.again(message.left(), work).skip(head).peek(at_head) &&
+                std::to_integer<char>(at_head.template byte<0>()) !=
+                    detail::heads::initial_byte(major_type::byte_string,
+                                                std::to_underlying(rfc8949::additional_information::four_byte_argument)));
+    }
+
+    template <class T>
+    static bool rump_valid(cursor const &message, budget &work, std::size_t const at) noexcept
+    {
+        static constexpr auto rump = rump_of<T>();
+        fixed<rump.size()> block;
+        return message.again(message.left(), work).skip(at).peek(block) &&
+               block == std::span<char const, rump.size()>(rump);
+    }
+
+    template <class T, description_place D>
+    [[nodiscard, gnu::always_inline]] static std::expected<std::size_t, error> message_end(cursor const &message) noexcept
+    {
+        fixed<least_size_of<T, D>()> block;
+        if (!message.peek(block)) [[unlikely]]
+            return std::unexpected(error::too_little_data);
+        std::size_t const end = block.template part<directory_at<T, D>(), sizeof(std::uint32_t)>()
+                                    .template big_endian<std::uint32_t>();
+        if (!detail::validity::bytes_fit(end, message.left()) ||
+            !detail::validity::bytes_fit(rump_of<T>().size(), message.left() - end)) [[unlikely]]
+            return std::unexpected(error::too_little_data);
+        return end;
+    }
+
+    template <class T, description_place D>
+    static error too_little_data_if_truncated(cursor const &message, budget &work, error const e) noexcept
+    {
+        if (e == error::too_little_data)
+            return packing_prefix_contradicted<T, D>(message, work) ? error::incorrect_type : e;
+        if (!packing_prefix_valid<T, D>(message))
+            return e;
+        if (auto const end = message_end<T, D>(message); !end)
+            return error::too_little_data;
+        else if (rump_valid<T>(message, work, *end))
+            return e;
+        if (well_formedness::skip_item<false>(message.again(message.left(), work)).kind() != error::too_little_data)
+            return e;
+        return error::too_little_data;
+    }
+
+    template <class T, description_place D>
+    [[nodiscard, gnu::always_inline]] static std::expected<detail::directory, error>
+    read_directory(cursor const &message) noexcept
     {
         constexpr std::size_t at = item_entries_at<T, D>();
-        if (auto const fits = detail::validity::check_bytes_left(least_size_of<T, D>(), encoded.size()); !fits) [[unlikely]]
-            return std::unexpected(fits.error());
-        if (!packing_prefix_valid<T, D>(encoded)) [[unlikely]]
-            return std::unexpected(
-                error_of_refused_field(std::span<char const>(encoded).template first<packing_prefix_of<T, D>().size()>()));
-        auto const end = message_end<T, D>(encoded);
+        auto const end = message_end<T, D>(message);
         if (!end) [[unlikely]]
             return std::unexpected(end.error());
-        std::size_t const length = detail::heads::read_unsigned<std::uint32_t>(
-            std::span<char const>(encoded).template subspan<directory_head_at<T, D>() + detail::heads::initial_byte_size,
-                                                            sizeof(std::uint32_t)>());
+        fixed<least_size_of<T, D>()> block;
+        static_cast<void>(message.peek(block));
+        std::size_t const length =
+            block.template part<directory_head_at<T, D>() + detail::heads::initial_byte_size, sizeof(std::uint32_t)>()
+                .template big_endian<std::uint32_t>();
+        std::size_t const entries = std::max(length / sizeof(std::uint32_t), 1uz) - 1;
+        return detail::directory{at, std::min(entries, (message.left() - at) / sizeof(std::uint32_t)), *end};
+    }
+
+    template <class T, description_place D>
+    static error packing_valid(cursor const &message, budget &work) noexcept
+    {
+        constexpr std::size_t at = item_entries_at<T, D>();
+        fixed<least_size_of<T, D>()> block;
+        if (!message.peek(block)) [[unlikely]]
+            return error::too_little_data;
+        if (!packing_prefix_valid<T, D>(message)) [[unlikely]]
+            return error_of_refused_field(message.again(packing_prefix_of<T, D>().size(), work));
+        auto const end = message_end<T, D>(message);
+        if (!end) [[unlikely]]
+            return end.error();
+        std::size_t const length =
+            block.template part<directory_head_at<T, D>() + detail::heads::initial_byte_size, sizeof(std::uint32_t)>()
+                .template big_endian<std::uint32_t>();
         if (length < sizeof(std::uint32_t) || length % sizeof(std::uint32_t) != 0 ||
-            detail::heads::read_unsigned<std::uint32_t>(
-                std::span<char const>(encoded).template subspan<table_count_at, sizeof(std::uint32_t)>()) !=
+            block.template part<table_count_at, sizeof(std::uint32_t)>().template big_endian<std::uint32_t>() !=
                 table_first_of<T, D>() + length / sizeof(std::uint32_t) - 1) [[unlikely]]
-            return std::unexpected(error::incorrect_type);
+            return error::incorrect_type;
         if (*end < directory_at<T, D>() || !detail::validity::bytes_fit(length, *end - directory_at<T, D>())) [[unlikely]]
-            return std::unexpected(error::too_little_data);
+            return error::too_little_data;
         detail::directory const dir{at, length / sizeof(std::uint32_t) - 1, *end};
         std::size_t const items = at + sizeof(std::uint32_t) * dir.count;
-        if (!rump_valid<T>(encoded, *end)) [[unlikely]]
-            return std::unexpected(error::incorrect_type);
-        if ((dir.count == 0 ? *end : directory_entry(encoded, dir, 0)) != items) [[unlikely]]
-            return std::unexpected(error::syntax_error);
-        return {};
+        if (!rump_valid<T>(message, work, *end)) [[unlikely]]
+            return error::incorrect_type;
+        if ((dir.count == 0 ? *end : directory_entry(message, work, dir, 0)) != items) [[unlikely]]
+            return error::syntax_error;
+        return error{};
     }
 
     static consteval std::size_t count_index_arguments(std::string_view const path)
@@ -3186,12 +3668,13 @@ class reflection
 
     template <bool Verified>
     struct decode_cursor {
-        std::string_view encoded;
+        cursor const &message;
+        budget &work;
         detail::directory dir;
         std::size_t index;
 
         template <class Root, class E>
-        CBOR_ALWAYS_INLINE std::size_t enter()
+        [[gnu::always_inline]] std::size_t enter()
         {
             std::size_t const base = index;
             index += reference_count<E>();
@@ -3199,17 +3682,10 @@ class reflection
         }
 
         template <class Root, major_type Major, class E = void>
-        CBOR_ALWAYS_INLINE std::expected<reference, error> take_reference(std::span<char const, dynamic_type_sizes> const field,
-                                                                          std::size_t const j, std::size_t const element)
+        [[nodiscard, gnu::always_inline]] element_bytes take_reference(fixed<dynamic_type_sizes> const field,
+                                                                  std::size_t const j, std::size_t const element)
         {
-            return read_reference<Root, Major, E, Verified, false>(encoded, field, dir, j, element);
-        }
-
-        template <class Root, class V>
-        CBOR_ALWAYS_INLINE std::expected<variant_reference, error>
-        take_variant_reference(std::span<char const, dynamic_type_sizes> const field, std::size_t const j)
-        {
-            return read_variant_reference<Root, V, Verified, false>(encoded, field, dir, j);
+            return read_reference<Root, Major, E, Verified, false>(message, work, field, dir, j, element);
         }
 
         template <class U>
@@ -3229,373 +3705,356 @@ class reflection
         }
 
         template <class Root, class V, std::size_t K>
-        std::expected<void, error> read_alternative(V &out, variant_reference const r)
+        [[nodiscard]] error read_alternative(V &out, cursor bytes_of_alternative)
         {
             using A = std::variant_alternative_t<K, V>;
             if constexpr (is_string_alternative<A>) {
-                assign_string(out.template emplace<K>(), std::string_view(std::span(encoded).subspan(r.data, r.size)));
-                return {};
+                std::size_t const size = bytes_of_alternative.left();
+                assign_string(out.template emplace<K>(), std::move(bytes_of_alternative).take(size).value.text());
+                return error{};
             } else if constexpr (is_value_alternative<A>) {
-                out.template emplace<K>(read_fixed_value<A>(
-                    std::span<char const>(encoded).subspan(r.data).template first<fixed_size<A, A>()>()));
-                return {};
-            } else if constexpr (std::is_default_constructible_v<A>) {
-                auto const record = std::span<char const>(encoded).subspan(r.data).template first<fixed_size<A, Root>()>();
-                return read_value<Root>(out.template emplace<K>(), record, enter<Root, A>());
+                auto [rest, field] = std::move(bytes_of_alternative).template take<fixed_size<A, A>()>();
+                if (!rest) [[unlikely]]
+                    return rest.kind();
+                out.template emplace<K>(read_fixed_value<A>(field));
+                return error{};
             } else {
-                auto const record = std::span<char const>(encoded).subspan(r.data).template first<fixed_size<A, Root>()>();
-                auto made = read_constructed<Root, A>(make_arguments<A>(), record, enter<Root, A>());
-                if (!made) [[unlikely]]
-                    return std::unexpected(made.error());
-                out.template emplace<K>(std::move(*made));
-                return {};
+                auto [rest, record] = std::move(bytes_of_alternative).template take<fixed_size<A, Root>()>();
+                if (!rest) [[unlikely]]
+                    return rest.kind();
+                if constexpr (std::is_default_constructible_v<A>) {
+                    return read_value<Root>(out.template emplace<K>(), record, enter<Root, A>());
+                } else {
+                    std::optional<A> made;
+                    if (error const refused = read_constructed<Root, A>(made, make_arguments<A>(), record, enter<Root, A>());
+                        refused != error{}) [[unlikely]]
+                        return refused;
+                    out.template emplace<K>(std::move(*made));
+                    return error{};
+                }
             }
         }
 
         template <class Root, class T>
-        std::expected<void, error> read_value(T &out, std::span<char const, fixed_size<T, Root>()> const field,
-                                              std::size_t const base)
+        [[nodiscard]] error read_value(T &out, fixed<fixed_size<T, Root>()> const field, std::size_t const base)
         {
             using U = std::remove_cv_t<T>;
+            constexpr std::size_t size_of_field = fixed_size<T, Root>();
             if constexpr (has_describe_members<U>) {
                 if constexpr (Verified)
                     if (!class_tag_valid<Root, U>(field)) [[unlikely]]
-                        return std::unexpected(error_of_refused_field(field));
-                std::expected<void, error> done;
+                        return error_of_refused_field(field.again(work));
+                error refused{};
                 for_each_field<U>([&] CBOR_ALWAYS_INLINE(auto i) {
                     constexpr std::size_t I = decltype(i)::value;
                     using M = describe::member_t<U, I>;
-                    if (done)
-                        done = read_value<Root>(describe::get<I>(out),
-                                                field.template subspan<member_offset<U, I, Root>(), fixed_size<M, Root>()>(),
-                                                base + reference_offset<U, I>());
+                    if (refused == error{})
+                        refused = read_value<Root>(describe::get<I>(out),
+                                                   field.template part<member_offset<U, I, Root>(), fixed_size<M, Root>()>(),
+                                                   base + reference_offset<U, I>());
                 });
-                return done;
+                return refused;
             } else if constexpr (detail::is_std_variant<U>) {
-                auto const r = take_variant_reference<Root, U>(field, base);
-                if (!r) [[unlikely]]
-                    return std::unexpected(r.error());
-                if (auto const nesting = detail::validity::check_recursion_limit();
-                    !nesting) [[unlikely]]
-                    return std::unexpected(nesting.error());
-                return [&]<std::size_t... K>(std::index_sequence<K...>) {
-                    std::expected<void, error> done;
-                    ((r->index == K ? (void)(done = read_alternative<Root, U, K>(out, *r)) : void()), ...);
-                    return done;
+                alternative_bytes read = read_variant_reference<Root, U, Verified, false>(message, work, field, dir, base);
+                if (!read.bytes) [[unlikely]]
+                    return read.bytes.kind();
+                if (!detail::validity::check_recursion_limit() || !work.descend()) [[unlikely]]
+                    return error::nesting_depth_exceeded;
+                error refused{};
+                [&]<std::size_t... K>(std::index_sequence<K...>) {
+                    ((read.index == K
+                          ? static_cast<void>(refused = read_alternative<Root, U, K>(out, std::move(read.bytes)))
+                          : void()),
+                     ...);
                 }(std::make_index_sequence<std::variant_size_v<U>>{});
+                work.ascend();
+                return refused;
             } else if constexpr (is_fixed_string<U>) {
                 if constexpr (Verified)
                     if (!fixed_length_head_valid<Root, U>(field)) [[unlikely]]
-                        return std::unexpected(error_of_refused_field(field));
-                auto const text = field.template last<fixed_length<U>::value>();
-                std::ranges::transform(text, std::ranges::begin(out), [](char const c) {
-                    return static_cast<typename fixed_length<U>::element>(c);
-                });
-                return {};
+                        return error_of_refused_field(field.again(work));
+                constexpr std::size_t length = fixed_length<U>::value;
+                cursor text = field.template part<size_of_field - length, length>().again(work);
+                for (auto &character : out) {
+                    auto [rest, one] = std::move(text).template take<1>();
+                    character = static_cast<typename fixed_length<U>::element>(std::to_integer<char>(one.template byte<0>()));
+                    text = std::move(rest);
+                }
+                return error{};
             } else if constexpr (requires { fixed_length<U>::value; }) {
                 using E = typename fixed_length<U>::element;
                 constexpr std::size_t n = fixed_length<U>::value;
                 if constexpr (Verified)
                     if (!fixed_length_head_valid<Root, U>(field)) [[unlikely]]
-                        return std::unexpected(error_of_refused_field(field));
-                std::expected<void, error> done;
-                auto const elements = field.template subspan<detail::heads::head_size(n), n * fixed_size<E, Root>()>();
+                        return error_of_refused_field(field.again(work));
+                error refused{};
+                auto const all = field.template part<detail::heads::head_size(n), n * fixed_size<E, Root>()>();
                 auto const read_element = [&]<std::size_t I>() {
-                    constexpr detail::validity::index position = detail::validity::check_index(I, n).value();
-                    return read_value<Root>(
-                        std::span(out).template subspan<I, 1>().front(),
-                        detail::validity::element_span(elements, position, fixed_size<E, Root>())
-                            .template first<fixed_size<E, Root>()>(),
-                        base + I * reference_count<E>());
+                    return read_value<Root>(std::span(out).template subspan<I, 1>().front(),
+                                            all.template part<I * fixed_size<E, Root>(), fixed_size<E, Root>()>(),
+                                            base + I * reference_count<E>());
                 };
                 [&]<std::size_t... I>(std::index_sequence<I...>) {
-                    ((done = done ? read_element.template operator()<I>() : done), ...);
+                    ((refused = refused == error{} ? read_element.template operator()<I>() : refused), ...);
                 }(std::make_index_sequence<n>{});
-                return done;
+                return refused;
             } else if constexpr (is_inline_optional<U>) {
                 using E = typename U::value_type;
-                auto const inner = field.template subspan<inline_optional_head, fixed_size<E, Root>()>();
+                auto const inner = field.template part<inline_optional_head, fixed_size<E, Root>()>();
                 if constexpr (Verified)
                     if (!presence_head_valid<Root, U>(field)) [[unlikely]]
-                        return std::unexpected(error_of_refused_field(field));
-                if (field.template subspan<1, 1>().front() !=
+                        return error_of_refused_field(field.again(work));
+                if (std::to_integer<char>(field.template byte<1>()) !=
                     detail::heads::initial_byte(major_type::simple, std::to_underlying(simple_value::true_value))) {
                     out.reset();
                     if constexpr (Verified)
-                        return undefined_items_valid<Root>(encoded, dir, base, reference_count<E>());
-                    return {};
+                        return undefined_items_valid<Root>(message, work, dir, base, reference_count<E>());
+                    return error{};
                 }
                 if constexpr (std::is_default_constructible_v<E>) {
                     return read_value<Root>(out.emplace(), inner, base);
                 } else {
-                    auto made = read_constructed<Root, E>(make_arguments<E>(), inner, base);
-                    if (!made) [[unlikely]]
-                        return std::unexpected(made.error());
-                    out.emplace(std::move(*made));
-                    return {};
+                    return read_constructed<Root, E>(out, make_arguments<E>(), inner, base);
                 }
             } else if constexpr (is_optional<U>) {
                 using E = typename U::value_type;
-                auto const r = take_reference<Root, major_type::array>(field, base, fixed_size<E, Root>());
-                if (!r) [[unlikely]]
-                    return std::unexpected(r.error());
-                if (r->length > 1) [[unlikely]]
-                    return std::unexpected(error::syntax_error);
-                if (r->length == 0) {
+                element_bytes r = take_reference<Root, major_type::array>(field, base, fixed_size<E, Root>());
+                if (!r.bytes) [[unlikely]]
+                    return r.bytes.kind();
+                if (r.count > 1) [[unlikely]]
+                    return error::syntax_error;
+                if (r.count == 0) {
                     out.reset();
-                    return {};
+                    return error{};
                 }
-                if (auto const nesting = detail::validity::check_recursion_limit();
-                    !nesting) [[unlikely]]
-                    return std::unexpected(nesting.error());
-                auto const inner = std::span<char const>(encoded).subspan(r->data).template first<fixed_size<E, Root>()>();
+                if (!detail::validity::check_recursion_limit() || !work.descend()) [[unlikely]]
+                    return error::nesting_depth_exceeded;
+                auto const inner = std::move(r.bytes).template take<fixed_size<E, Root>()>().value;
                 std::size_t const inner_base = enter<Root, E>();
+                error refused{};
                 if constexpr (std::is_default_constructible_v<E>) {
                     E element{};
-                    if (auto const e = read_value<Root>(element, inner, inner_base); !e) [[unlikely]]
-                        return e;
-                    out = std::move(element);
+                    refused = read_value<Root>(element, inner, inner_base);
+                    if (refused == error{})
+                        out = std::move(element);
                 } else {
-                    auto made = read_constructed<Root, E>(make_arguments<E>(), inner, inner_base);
-                    if (!made) [[unlikely]]
-                        return std::unexpected(made.error());
-                    out.emplace(std::move(*made));
+                    refused = read_constructed<Root, E>(out, make_arguments<E>(), inner, inner_base);
                 }
-                return {};
+                work.ascend();
+                return refused;
             } else if constexpr (is_text_range<U> || is_byte_range<U>) {
-                auto const r =
+                element_bytes r =
                     take_reference<Root, is_text_range<U> ? major_type::text_string : major_type::byte_string>(field, base, 1);
-                if (!r) [[unlikely]]
-                    return std::unexpected(r.error());
-                assign_string(out, std::string_view(std::span(encoded).subspan(r->data, r->length)));
-                return {};
+                if (!r.bytes) [[unlikely]]
+                    return r.bytes.kind();
+                assign_string(out, std::move(r.bytes).take(r.count).value.text());
+                return error{};
             } else if constexpr (is_map<U>) {
                 using K = typename U::key_type;
                 using V = typename U::mapped_type;
                 constexpr std::size_t pair = fixed_size<K, Root>() + fixed_size<V, Root>();
-                auto const r = take_reference<Root, major_type::map>(field, base, pair);
-                if (!r) [[unlikely]]
-                    return std::unexpected(r.error());
-                if (auto const c =
-                        detail::validity::check_recursion_limit();
-                    !c) [[unlikely]]
-                    return std::unexpected(c.error());
+                element_bytes r = take_reference<Root, major_type::map>(field, base, pair);
+                if (!r.bytes) [[unlikely]]
+                    return r.bytes.kind();
+                if (!detail::validity::check_recursion_limit() || !work.descend()) [[unlikely]]
+                    return error::nesting_depth_exceeded;
                 out.clear();
-                auto const entries = list_span(encoded, *r, pair);
-                for (std::size_t i = 0; i < r->length; ++i) {
-                    auto const entry = detail::validity::element_span(
-                                           entries, *detail::validity::check_index(i, r->length), pair)
-                                           .template first<pair>();
+                error refused{};
+                for (std::size_t i = 0; i < r.count && refused == error{}; ++i) {
+                    auto [rest, entry] = std::move(r.bytes).template take<pair>();
+                    r.bytes = std::move(rest);
+                    auto const key_field = entry.template part<0, fixed_size<K, Root>()>();
+                    auto const value_field = entry.template part<fixed_size<K, Root>(), fixed_size<V, Root>()>();
                     if constexpr (std::is_default_constructible_v<K> && std::is_default_constructible_v<V>) {
                         K key = make_element<K>(out);
                         V value = make_element<V>(out);
-                        if (auto const e = read_value<Root>(key, entry.template first<fixed_size<K, Root>()>(), enter<Root, K>());
-                            !e) [[unlikely]]
-                            return e;
-                        if (auto const e = read_value<Root>(value, entry.template last<fixed_size<V, Root>()>(), enter<Root, V>());
-                            !e) [[unlikely]]
-                            return e;
-                        out.try_emplace(std::move(key), std::move(value));
+                        refused = read_value<Root>(key, key_field, enter<Root, K>());
+                        if (refused == error{})
+                            refused = read_value<Root>(value, value_field, enter<Root, V>());
+                        if (refused == error{})
+                            out.try_emplace(std::move(key), std::move(value));
                     } else {
-                        auto key = read_element<Root, K>(out, entry.template first<fixed_size<K, Root>()>(), enter<Root, K>());
-                        if (!key) [[unlikely]]
-                            return std::unexpected(key.error());
-                        auto value = read_element<Root, V>(out, entry.template last<fixed_size<V, Root>()>(), enter<Root, V>());
-                        if (!value) [[unlikely]]
-                            return std::unexpected(value.error());
-                        out.try_emplace(std::move(*key), std::move(*value));
+                        std::optional<K> key;
+                        std::optional<V> value;
+                        refused = read_element<Root, K>(key, out, key_field, enter<Root, K>());
+                        if (refused == error{})
+                            refused = read_element<Root, V>(value, out, value_field, enter<Root, V>());
+                        if (refused == error{})
+                            out.try_emplace(std::move(*key), std::move(*value));
                     }
                 }
-                return {};
+                work.ascend();
+                return refused;
             } else if constexpr (is_typed_array<U>) {
                 using E = std::remove_cv_t<std::ranges::range_value_t<U>>;
-                auto const r = take_reference<Root, major_type::array, E>(field, base, sizeof(E));
-                if (!r) [[unlikely]]
-                    return std::unexpected(r.error());
-                if (auto const c =
-                        detail::validity::check_recursion_limit();
-                    !c) [[unlikely]]
-                    return std::unexpected(c.error());
-                std::span<char const> const all = list_span(encoded, *r, sizeof(E)).first(r->length * sizeof(E));
-                auto const elements =
-                    std::views::iota(std::size_t{0}, r->length) | std::views::transform([all](std::size_t const i) {
-                        std::array<char, sizeof(E)> bytes;
-                        std::ranges::copy_n(std::ranges::next(all.begin(), static_cast<std::ptrdiff_t>(i * sizeof(E))),
-                                            sizeof(E), bytes.begin());
-                        return read_typed_array_element<E>(bytes);
-                    });
-                if constexpr (requires { out.assign_range(elements); }) {
-                    out.assign_range(elements);
-                } else {
-                    out.clear();
-                    out.reserve(r->length);
-                    for (E const e : elements)
-                        out.push_back(e);
+                element_bytes r = take_reference<Root, major_type::array, E>(field, base, sizeof(E));
+                if (!r.bytes) [[unlikely]]
+                    return r.bytes.kind();
+                if (!detail::validity::check_recursion_limit()) [[unlikely]]
+                    return error::nesting_depth_exceeded;
+                out.clear();
+                if constexpr (requires { out.reserve(r.count); })
+                    out.reserve(r.count);
+                for (std::size_t i = 0; i < r.count; ++i) {
+                    auto [rest, block] = std::move(r.bytes).template take<sizeof(E)>();
+                    out.push_back(block.template little_endian<E>());
+                    r.bytes = std::move(rest);
                 }
-                return {};
+                return error{};
             } else if constexpr (is_fixed_vector<U>) {
                 using E = std::remove_cv_t<std::ranges::range_value_t<U>>;
                 constexpr std::size_t width = fixed_width<E>();
-                auto const r = take_reference<Root, major_type::array, E>(field, base, width);
-                if (!r) [[unlikely]]
-                    return std::unexpected(r.error());
-                if (auto const c =
-                        detail::validity::check_recursion_limit();
-                    !c) [[unlikely]]
-                    return std::unexpected(c.error());
-                auto const elements = list_span(encoded, *r, width);
+                element_bytes r = take_reference<Root, major_type::array, E>(field, base, width);
+                if (!r.bytes) [[unlikely]]
+                    return r.bytes.kind();
+                if (!detail::validity::check_recursion_limit()) [[unlikely]]
+                    return error::nesting_depth_exceeded;
                 out.clear();
-                out.reserve(r->length);
-                for (std::size_t i = 0; i < r->length; ++i) {
+                out.reserve(r.count);
+                for (std::size_t i = 0; i < r.count; ++i) {
+                    auto [rest, block] = std::move(r.bytes).template take<width>();
+                    r.bytes = std::move(rest);
                     E element = make_element<E>(out);
-                    if (auto const e = read_fixed_struct<E>(
-                            element, detail::validity::element_span(
-                                         elements, *detail::validity::check_index(i, r->length), width)
-                                         .template first<width>());
-                        !e) [[unlikely]]
-                        return e;
+                    if (error const refused = read_fixed_struct<E>(element, block); refused != error{}) [[unlikely]]
+                        return refused;
                     out.push_back(std::move(element));
                 }
-                return {};
+                return error{};
             } else if constexpr (std::ranges::sized_range<U>) {
                 using E = std::ranges::range_value_t<U>;
-                auto const r = take_reference<Root, major_type::array>(field, base, fixed_size<E, Root>());
-                if (!r) [[unlikely]]
-                    return std::unexpected(r.error());
-                if (auto const c =
-                        detail::validity::check_recursion_limit();
-                    !c) [[unlikely]]
-                    return std::unexpected(c.error());
-                auto const entries = list_span(encoded, *r, fixed_size<E, Root>());
+                element_bytes r = take_reference<Root, major_type::array>(field, base, fixed_size<E, Root>());
+                if (!r.bytes) [[unlikely]]
+                    return r.bytes.kind();
+                if (!detail::validity::check_recursion_limit() || !work.descend()) [[unlikely]]
+                    return error::nesting_depth_exceeded;
                 out.clear();
-                out.reserve(r->length);
-                for (std::size_t i = 0; i < r->length; ++i) {
-                    auto const entry =
-                        detail::validity::element_span(entries, *detail::validity::check_index(i, r->length),
-                                                       fixed_size<E, Root>())
-                            .template first<fixed_size<E, Root>()>();
+                out.reserve(r.count);
+                error refused{};
+                for (std::size_t i = 0; i < r.count && refused == error{}; ++i) {
+                    auto [rest, entry] = std::move(r.bytes).template take<fixed_size<E, Root>()>();
+                    r.bytes = std::move(rest);
                     if constexpr (std::is_default_constructible_v<E>) {
                         E element = make_element<E>(out);
-                        if (auto const e = read_value<Root>(element, entry, enter<Root, E>()); !e) [[unlikely]]
-                            return e;
-                        out.push_back(std::move(element));
+                        refused = read_value<Root>(element, entry, enter<Root, E>());
+                        if (refused == error{})
+                            out.push_back(std::move(element));
                     } else {
-                        auto element = read_constructed<Root, E>(make_arguments<E>(out), entry, enter<Root, E>());
-                        if (!element) [[unlikely]]
-                            return std::unexpected(element.error());
-                        out.push_back(std::move(*element));
+                        std::optional<E> element;
+                        refused = read_constructed<Root, E>(element, make_arguments<E>(out), entry, enter<Root, E>());
+                        if (refused == error{})
+                            out.push_back(std::move(*element));
                     }
                 }
-                return {};
+                work.ascend();
+                return refused;
             } else {
                 if constexpr (Verified)
                     if (!fixed_head_valid<U>(field)) [[unlikely]]
-                        return std::unexpected(error_of_refused_field(field));
+                        return error_of_refused_field(field.again(work));
                 out = read_fixed_value<U>(field);
-                return {};
+                return error{};
             }
         }
 
-        template <class Root, class U, class Arguments>
-        std::expected<U, error> read_constructed(Arguments arguments, std::span<char const, fixed_size<U, Root>()> const field,
-                                                 std::size_t const base)
+        template <class Root, class U, class Made, class Arguments>
+        [[nodiscard]] error read_constructed(Made &out, Arguments arguments, fixed<fixed_size<U, Root>()> const field,
+                                             std::size_t const base)
         {
             if constexpr (Verified)
                 if (!class_tag_valid<Root, U>(field)) [[unlikely]]
-                    return std::unexpected(error_of_refused_field(field));
-            std::expected<void, error> done;
+                    return error_of_refused_field(field.again(work));
+            error refused{};
             for_each_field<U>([&](auto i) {
                 constexpr std::size_t I = decltype(i)::value;
                 using M = describe::member_t<U, I>;
-                if (done)
-                    done = read_value<Root>(std::get<I>(arguments),
-                                            field.template subspan<member_offset<U, I, Root>(), fixed_size<M, Root>()>(),
-                                            base + reference_offset<U, I>());
+                if (refused == error{})
+                    refused = read_value<Root>(std::get<I>(arguments),
+                                               field.template part<member_offset<U, I, Root>(), fixed_size<M, Root>()>(),
+                                               base + reference_offset<U, I>());
             });
-            if (!done) [[unlikely]]
-                return std::unexpected(done.error());
-            return std::make_from_tuple<U>(std::move(arguments));
+            if (refused != error{}) [[unlikely]]
+                return refused;
+            out.emplace(std::make_from_tuple<U>(std::move(arguments)));
+            return error{};
         }
 
         template <class Root, class E, class Container>
-        std::expected<E, error> read_element(Container const &container, std::span<char const, fixed_size<E, Root>()> const field,
-                                             std::size_t const base)
+        [[nodiscard]] error read_element(std::optional<E> &out, Container const &container,
+                                         fixed<fixed_size<E, Root>()> const field, std::size_t const base)
         {
             if constexpr (std::is_default_constructible_v<E>) {
-                E element = make_element<E>(container);
-                if (auto const e = read_value<Root>(element, field, base); !e) [[unlikely]]
-                    return std::unexpected(e.error());
-                return element;
+                return read_value<Root>(out.emplace(make_element<E>(container)), field, base);
             } else {
-                return read_constructed<Root, E>(make_arguments<E>(container), field, base);
+                return read_constructed<Root, E>(out, make_arguments<E>(container), field, base);
             }
         }
 
         template <class S>
-        static std::expected<void, error> read_fixed_struct(S &out, std::span<char const, fixed_width<S>()> const in)
+        [[nodiscard]] static error read_fixed_struct(S &out, fixed<fixed_width<S>()> const in)
         {
-            std::expected<void, error> done;
+            error refused{};
             for_each_field<S>([&] CBOR_ALWAYS_INLINE(auto i) {
                 constexpr std::size_t I = decltype(i)::value;
                 using M = describe::member_t<S, I>;
                 constexpr std::size_t at = fixed_offset<S, I>();
-                if (done) {
+                if (refused == error{}) {
                     if constexpr (is_fixed_leaf<M>) {
-                        auto const v = read_fixed_leaf<M, Verified>(in.template subspan<at, sizeof(fixed_leaf_t<M>)>());
+                        auto const v = read_fixed_leaf<M, Verified>(in.template part<at, sizeof(fixed_leaf_t<M>)>());
                         if (v)
                             describe::get<I>(out) = *v;
                         else [[unlikely]]
-                            done = std::unexpected(v.error());
+                            refused = v.error();
                     } else if constexpr (requires { fixed_length<M>::value; }) {
                         using L = std::remove_cv_t<typename fixed_length<M>::element>;
-                        for (std::size_t k = 0; k < fixed_length<M>::value && done; ++k) {
-                            auto const v = read_fixed_leaf<L, Verified>(
-                                detail::validity::element_span(
-                                    in.template subspan<at, fixed_width<M>()>(),
-                                    *detail::validity::check_index(k, fixed_length<M>::value),
-                                    sizeof(fixed_leaf_t<L>))
-                                    .template first<sizeof(fixed_leaf_t<L>)>());
+                        constexpr std::size_t leaf = sizeof(fixed_leaf_t<L>);
+                        auto const read_leaf = [&]<std::size_t K>() {
+                            auto const v = read_fixed_leaf<L, Verified>(in.template part<at + K * leaf, leaf>());
                             if (v)
-                                describe::get<I>(out)[k] = *v;
+                                std::span(describe::get<I>(out)).template subspan<K, 1>().front() = *v;
                             else [[unlikely]]
-                                done = std::unexpected(v.error());
-                        }
+                                refused = v.error();
+                        };
+                        [&]<std::size_t... K>(std::index_sequence<K...>) {
+                            ((refused == error{} ? read_leaf.template operator()<K>() : void()), ...);
+                        }(std::make_index_sequence<fixed_length<M>::value>{});
                     } else {
-                        done = read_fixed_struct<M>(describe::get<I>(out), in.template subspan<at, fixed_width<M>()>());
+                        refused = read_fixed_struct<M>(describe::get<I>(out), in.template part<at, fixed_width<M>()>());
                     }
                 }
             });
-            return done;
+            return refused;
         }
     };
 
     template <class T, bool Verified, description_place D, class Target>
-    static std::expected<void, error> read_root(Target &out, std::string_view const encoded)
+    [[nodiscard]] static error read_root(Target &out, cursor const &message, budget &work)
     {
         if constexpr (Verified)
-            if (auto const packing = packing_valid<T, D>(encoded); !packing) [[unlikely]]
-                return std::unexpected(packing.error());
-        auto const dir = read_directory<T, D>(encoded);
+            if (error const refused = packing_valid<T, D>(message, work); refused != error{}) [[unlikely]]
+                return refused;
+        auto const dir = read_directory<T, D>(message);
         if (!dir) [[unlikely]]
-            return std::unexpected(dir.error());
-        auto const field = std::span<char const>(encoded).template subspan<root_at<T, D>(), fixed_size<T, T>()>();
+            return dir.error();
+        fixed<root_at<T, D>() + fixed_size<T, T>()> start;
+        if (!message.peek(start)) [[unlikely]]
+            return error::too_little_data;
+        auto const field = start.template part<root_at<T, D>(), fixed_size<T, T>()>();
         if constexpr (Verified)
             if (!class_tag_valid<T, T>(field)) [[unlikely]]
-                return std::unexpected(error_of_refused_field(field));
-        decode_cursor<Verified> c{encoded, *dir, reference_count<T>()};
+                return error_of_refused_field(field.again(work));
+        decode_cursor<Verified> c{message, work, *dir, reference_count<T>()};
         if constexpr (std::is_same_v<Target, T>) {
-            if (auto const r = c.template read_value<T>(out, field, 0); !r) [[unlikely]]
-                return std::unexpected(r.error());
+            if (error const refused = c.template read_value<T>(out, field, 0); refused != error{}) [[unlikely]]
+                return refused;
         } else {
-            auto made = c.template read_constructed<T, T>(make_arguments<T>(), field, 0);
-            if (!made) [[unlikely]]
-                return std::unexpected(made.error());
-            out.emplace(std::move(*made));
+            if (error const refused = c.template read_constructed<T, T>(out, make_arguments<T>(), field, 0);
+                refused != error{}) [[unlikely]]
+                return refused;
         }
         if constexpr (Verified)
             if (c.index != dir->count) [[unlikely]]
-                return std::unexpected(error::syntax_error);
-        return {};
+                return error::syntax_error;
+        return error{};
     }
 
     template <class>
@@ -4937,7 +5396,7 @@ public:
      * @retval syntax_error, unpopulated_table_index a broken directory
      * @retval inadmissible_type_for_tag_content a typed array whose length is not a multiple of its element size
      * @retval nesting_depth_exceeded a variant item, like a list, a map and an optional, is one level deeper than
-     * its parent
+     * its parent; the value is deeper than the stack of the thread holds, or more than 1024 levels deep
      * @throws std::bad_alloc an allocation of the result fails
      * @throws std::logic_error a null or empty owner
      * @snippet doc_reference_schema.cpp decode
@@ -5414,10 +5873,9 @@ private:
         } else {
             detail::validity::throw_logic_error_if_empty(
                 owner, "cbor::schema::decode: the owner of the encoded data item is empty");
-            std::string_view const message = encoded;
             std::optional<T> made;
-            if (auto const r = detail::reflection::read_root<T, Verified, D>(made, message); !r) [[unlikely]]
-                return std::unexpected(Verified ? detail::reflection::too_little_data_if_truncated<T, D>(message, r.error()) : r.error());
+            if (error const refused = read_root<Verified, D>(made, encoded); refused != error{}) [[unlikely]]
+                return std::unexpected(refused);
             return ref<T>(std::move(owner), std::move(*made));
         }
     }
@@ -5437,11 +5895,20 @@ private:
     {
         detail::validity::throw_logic_error_if_empty(
             owner, "cbor::schema::decode: the owner of the encoded data item is empty");
-        std::string_view const message = encoded;
-        if (auto const r = detail::reflection::read_root<T, Verified, D>(target, message); !r)
-            [[unlikely]]
-            return std::unexpected(Verified ? detail::reflection::too_little_data_if_truncated<T, D>(message, r.error()) : r.error());
+        if (error const refused = read_root<Verified, D>(target, encoded); refused != error{}) [[unlikely]]
+            return std::unexpected(refused);
         return ref<T>(std::move(owner), std::move(target));
+    }
+
+    template <bool Verified, detail::description_place D, class Target>
+    static error read_root(Target &out, std::string_view const encoded)
+    {
+        return detail::read_with_new_budget(encoded, [&out](detail::cursor message, detail::budget &work) {
+            error const refused = detail::reflection::read_root<T, Verified, D>(out, message, work);
+            if (refused == error{} || !Verified)
+                return refused;
+            return detail::reflection::too_little_data_if_truncated<T, D>(message, work, refused);
+        });
     }
 };
 

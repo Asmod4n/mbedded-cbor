@@ -90,6 +90,16 @@ public:
         return std::bit_cast<V>(wire);
     }
 
+    constexpr bool operator==(std::span<char const, N> const constant) const noexcept
+    {
+        return std::ranges::equal(std::span<std::byte const, N>(first_byte, N), constant,
+                                  [](std::byte const read, char const expected) {
+                                      return read == static_cast<std::byte>(expected);
+                                  });
+    }
+
+    [[nodiscard]] constexpr cursor again(budget &work) const noexcept;
+
 private:
     constexpr explicit fixed(std::byte const *const first) noexcept : first_byte{first}
     {
@@ -267,7 +277,18 @@ private:
 
     std::byte const *at;
     std::byte const *end;
+
+    template <std::size_t N>
+    friend class fixed;
 };
+
+template <std::size_t N>
+constexpr cursor fixed<N>::again(budget &work) const noexcept
+{
+    if (!work.spend(N)) [[unlikely]]
+        return cursor::fail(error::too_little_data);
+    return cursor{first_byte, first_byte + N};
+}
 
 template <class T>
 struct taken {
