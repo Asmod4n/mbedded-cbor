@@ -28,7 +28,7 @@ allow_list)
 	;;
 use_after_move)
 	checks="-checks=-*,bugprone-use-after-move"
-	"$tool" "$checks" '-warnings-as-errors=*' '-header-filter=include/cbor/(decode|item|item_size|lazy|path|query|schema|sequence|sequence_reader|structs)\.hpp' $here/unit.cpp \
+	"$tool" "$checks" '-warnings-as-errors=*' '-header-filter=include/cbor/(decode|encode|item|item_size|lazy|path|query|schema|sequence|sequence_reader|structs)\.hpp' $here/unit.cpp \
 		-- $flags > "$out/tidy.out" 2> "$out/tidy.log" || { cat "$out/tidy.out"; exit 1; }
 	"$tool" "$checks" '-warnings-as-errors=*' $here/stale.cpp -- $flags > "$out/stale.out" 2> "$out/stale.log"
 	[ $? != 0 ] && grep -q "'c' used after it was moved \[bugprone-use-after-move" "$out/stale.out" ||

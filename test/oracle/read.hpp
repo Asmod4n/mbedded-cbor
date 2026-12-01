@@ -239,13 +239,71 @@ oracle::sequence_reading read_sequence(std::string_view const encoded)
     }
 }
 
+// The count that an encode gave, or the negative number of its error.
+template <class Written>
+long long count_or_error(Written const &written)
+{
+    return written ? static_cast<long long>(*written) : -static_cast<long long>(written.error());
+}
+
+// Writes a tree into each output of cbor::encode that is not a new std::string, and into the pieces of
+// cbor::encode_iov. A span has its own buffer of the exact size, so the sanitizer sees a write past it. The byte
+// after a span that is too short is not part of the comparison: a failed encode says nothing about the bytes
+// that it wrote before it failed.
+void read_other_outputs(cbor::item const root, oracle::tree_reading &read)
+{
+    std::string after = "kept";
+    read.appended = count_or_error(cbor::encode(after, root));
+    read.outputs = after;
+    std::vector<std::byte> bytes;
+    read.into_vector = count_or_error(cbor::encode(bytes, root));
+    for (std::byte const b : bytes)
+        read.outputs.push_back(static_cast<char>(b));
+    std::vector<unsigned char> exact(read.encoded.size());
+    read.into_exact_span = count_or_error(cbor::encode(std::span(exact), root));
+    if (read.into_exact_span >= 0)
+        read.outputs.append(exact.begin(), exact.end());
+    std::vector<char> narrow(read.encoded.empty() ? 0 : read.encoded.size() - 1);
+    read.into_short_span = count_or_error(cbor::encode(std::span(narrow), root));
+    read.into_empty_span = count_or_error(cbor::encode(std::span<std::byte>(), root));
+    auto const pieces = cbor::encode_iov(root);
+    if (!pieces) {
+        read.error_of_pieces = -static_cast<long long>(pieces.error());
+        return;
+    }
+    for (iovec const &piece : **pieces)
+        read.pieces.append(static_cast<char const *>(piece.iov_base), piece.iov_len);
+}
+
+// The pieces of the overload of cbor::encode_iov that refers to the long strings of the tree.
+template <class Owner>
+void read_pieces_of_owner(Owner const &owner, oracle::tree_reading &read)
+{
+    auto const pieces = cbor::encode_iov(owner);
+    if (!pieces) {
+        read.error_of_pieces_of_owner = -static_cast<long long>(pieces.error());
+        return;
+    }
+    for (iovec const &piece : **pieces)
+        read.pieces_of_owner.append(static_cast<char const *>(piece.iov_base), piece.iov_len);
+}
+
+oracle::tree_reading a_throw()
+{
+    oracle::tree_reading read{};
+    read.threw = true;
+    return read;
+}
+
 // Reads a tree that a decode gave into the two forms of its value.
 template <class Tree>
 oracle::tree_reading read_tree(Tree const &tree)
 {
-    if (!tree)
-        return {static_cast<int>(tree.error()), 0, 0, {}, {}, false};
     oracle::tree_reading read{};
+    if (!tree) {
+        read.error = static_cast<int>(tree.error());
+        return read;
+    }
     auto const edn = cbor::to_edn(*tree);
     if (edn)
         read.edn = *edn;
@@ -256,6 +314,8 @@ oracle::tree_reading read_tree(Tree const &tree)
         read.encoded = *encoded;
     else
         read.error_of_encode = static_cast<int>(encoded.error());
+    read_other_outputs(**tree, read);
+    read_pieces_of_owner(*tree, read);
     return read;
 }
 
@@ -264,7 +324,7 @@ oracle::tree_reading read_decode(std::string_view const encoded)
     try {
         return read_tree(cbor::decode(encoded));
     } catch (std::exception const &) {
-        return {0, 0, 0, {}, {}, true};
+        return a_throw();
     }
 }
 
@@ -273,7 +333,7 @@ oracle::tree_reading read_decode_cycles(std::string_view const encoded)
     try {
         return read_tree(cbor::decode_cycles(encoded));
     } catch (std::exception const &) {
-        return {0, 0, 0, {}, {}, true};
+        return a_throw();
     }
 }
 
@@ -282,7 +342,7 @@ oracle::tree_reading read_parse_edn(std::string_view const text)
     try {
         return read_tree(cbor::parse_edn(text));
     } catch (std::exception const &) {
-        return {0, 0, 0, {}, {}, true};
+        return a_throw();
     }
 }
 

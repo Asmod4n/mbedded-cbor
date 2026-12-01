@@ -1,6 +1,7 @@
 // The translation unit whose AST the allow list test reads. It calls each public form of the ported headers,
 // so every template of them has an instance that the test can see.
 #include <cbor/decode.hpp>
+#include <cbor/encode.hpp>
 #include <cbor/item.hpp>
 #include <cbor/item_size.hpp>
 #include <cbor/lazy.hpp>
@@ -15,6 +16,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <expected>
 #include <list>
 #include <map>
 #include <memory>
@@ -23,6 +25,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <tuple>
 #include <unordered_map>
 #include <utility>
@@ -200,6 +203,55 @@ std::size_t every_public_form_of_an_item(cbor::item const node)
 
 }
 
+// A target of cbor::encode that is neither a span nor a container: allocate gives the writer.
+struct writer {
+    std::string *out;
+
+    std::expected<void, std::errc> append(std::string_view const part)
+    {
+        out->append(part);
+        return {};
+    }
+
+    std::expected<void, std::errc> done(std::size_t)
+    {
+        return {};
+    }
+};
+
+struct writer_target {
+    std::string *out;
+
+    writer allocate(std::size_t)
+    {
+        return {out};
+    }
+};
+
+std::size_t every_public_form_of_encode(cbor::owning<cbor::item> const &tree)
+{
+    std::string text;
+    std::vector<std::byte> bytes;
+    std::vector<unsigned char> octets;
+    std::array<char, 16> narrow{};
+    std::array<unsigned char, 16> unsigned_narrow{};
+    std::array<std::byte, 16> byte_narrow{};
+    std::string through_writer;
+    std::size_t sizes = cbor::encode(text, *tree).value_or(0) + cbor::encode(bytes, *tree).value_or(0) +
+                        cbor::encode(octets, *tree).value_or(0) + cbor::encode(std::span(narrow), *tree).value_or(0) +
+                        cbor::encode(std::span(unsigned_narrow), *tree).value_or(0) +
+                        cbor::encode(std::span(byte_narrow), *tree).value_or(0) +
+                        cbor::encode(writer_target{&through_writer}, *tree).value_or(0);
+    sizes += cbor::encode(*tree).value_or(std::string()).size() + cbor::encode(tree).value_or(std::string()).size();
+#if __has_include(<sys/uio.h>)
+    if (auto const pieces = cbor::encode_iov(*tree))
+        sizes += (*pieces)->size();
+    if (auto const pieces = cbor::encode_iov(tree))
+        sizes += (*pieces)->size();
+#endif
+    return sizes;
+}
+
 std::size_t every_public_form_of_the_ported_headers(std::string_view const encoded)
 {
     std::size_t sizes = cbor::item_size(encoded).value_or(0);
@@ -224,6 +276,7 @@ std::size_t every_public_form_of_the_ported_headers(std::string_view const encod
         sizes += every_public_form_of_an_item(**tree);
         if (auto const inner = cbor::encoded_cbor_data_item(*tree, **tree))
             sizes += every_public_form_of_an_item(*inner);
+        sizes += every_public_form_of_encode(*tree);
     }
     if (auto const root = cbor::lazy::view(owner))
         sizes += every_public_form_of_a_lazy(*root);

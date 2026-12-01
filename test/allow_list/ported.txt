@@ -8,3 +8,4 @@ include/cbor/schema.hpp
 include/cbor/lazy.hpp
 include/cbor/path.hpp
 include/cbor/sequence_reader.hpp
+include/cbor/encode.hpp

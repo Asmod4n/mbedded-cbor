@@ -39,7 +39,8 @@ struct value_reading {
 
 // What a decode gave: the error, or the value of the tree. The value stands twice, so that a fault of one
 // writer does not hide a difference: as the text of cbor::to_edn and as the bytes of cbor::encode. The text
-// also shows the content of each tag 24, which the bytes hold only as a byte string.
+// also shows the content of each tag 24, which the bytes hold only as a byte string. The write part of the core is
+// compared by the fields after threw.
 struct tree_reading {
     int error;
     int error_of_edn;
@@ -47,6 +48,20 @@ struct tree_reading {
     std::string edn;
     std::string encoded;
     bool threw;
+    // The same tree into the other outputs of cbor::encode: after the bytes that a std::string already holds,
+    // into a vector of std::byte, into a span of the exact size, into a span that is one byte too short and into
+    // a span of no bytes. Each is the count that the call gave, or the negative number of its error. Then the
+    // bytes that each wrote, and the bytes of the pieces of both overloads of cbor::encode_iov.
+    long long appended;
+    long long into_vector;
+    long long into_exact_span;
+    long long into_short_span;
+    long long into_empty_span;
+    long long error_of_pieces;
+    long long error_of_pieces_of_owner;
+    std::string outputs;
+    std::string pieces;
+    std::string pieces_of_owner;
 
     bool operator==(tree_reading const &) const = default;
 };

@@ -1707,12 +1707,12 @@ function		get	std::vector<unit::wheel> &(unit::car &)
 function		get	std::vector<unsigned char> &(unit::car &)
 function		get	std::vector<unsigned int> &(unit::car &)
 function		get	unsigned short &(unit::wheel &)
-function		invoke	invoke_result_t<(lambda at test/allow_list/unit.cpp:452:26) &, const cbor::schema<unit::car>::borrowed_accessor<unit::wheel, false> &> ((lambda at test/allow_list/unit.cpp:452:26) &, const cbor::schema<unit::car>::borrowed_accessor<unit::wheel, false> &) noexcept(is_nothrow_invocable_v<(lambda at test/allow_list/unit.cpp:452:26) &, const cbor::schema<unit::car>::borrowed_accessor<unit::wheel, false> &>)
-function		invoke	invoke_result_t<(lambda at test/allow_list/unit.cpp:452:26) &, const cbor::schema<unit::car>::borrowed_accessor<unit::wheel, true> &> ((lambda at test/allow_list/unit.cpp:452:26) &, const cbor::schema<unit::car>::borrowed_accessor<unit::wheel, true> &) noexcept(is_nothrow_invocable_v<(lambda at test/allow_list/unit.cpp:452:26) &, const cbor::schema<unit::car>::borrowed_accessor<unit::wheel, true> &>)
-function		invoke	invoke_result_t<(lambda at test/allow_list/unit.cpp:458:33) &, const cbor::schema<unit::car>::borrowed_accessor<unit::point, false> &> ((lambda at test/allow_list/unit.cpp:458:33) &, const cbor::schema<unit::car>::borrowed_accessor<unit::point, false> &) noexcept(is_nothrow_invocable_v<(lambda at test/allow_list/unit.cpp:458:33) &, const cbor::schema<unit::car>::borrowed_accessor<unit::point, false> &>)
-function		invoke	invoke_result_t<(lambda at test/allow_list/unit.cpp:458:33) &, const cbor::schema<unit::car>::borrowed_accessor<unit::point, true> &> ((lambda at test/allow_list/unit.cpp:458:33) &, const cbor::schema<unit::car>::borrowed_accessor<unit::point, true> &) noexcept(is_nothrow_invocable_v<(lambda at test/allow_list/unit.cpp:458:33) &, const cbor::schema<unit::car>::borrowed_accessor<unit::point, true> &>)
-function		invoke	invoke_result_t<(lambda at test/allow_list/unit.cpp:479:26) &, const cbor::schema<unit::car>::borrowed_accessor<unit::point, false> &> ((lambda at test/allow_list/unit.cpp:479:26) &, const cbor::schema<unit::car>::borrowed_accessor<unit::point, false> &) noexcept(is_nothrow_invocable_v<(lambda at test/allow_list/unit.cpp:479:26) &, const cbor::schema<unit::car>::borrowed_accessor<unit::point, false> &>)
-function		invoke	invoke_result_t<(lambda at test/allow_list/unit.cpp:479:26) &, const cbor::schema<unit::car>::borrowed_accessor<unit::point, true> &> ((lambda at test/allow_list/unit.cpp:479:26) &, const cbor::schema<unit::car>::borrowed_accessor<unit::point, true> &) noexcept(is_nothrow_invocable_v<(lambda at test/allow_list/unit.cpp:479:26) &, const cbor::schema<unit::car>::borrowed_accessor<unit::point, true> &>)
+function		invoke	invoke_result_t<(lambda at test/allow_list/unit.cpp:505:26) &, const cbor::schema<unit::car>::borrowed_accessor<unit::wheel, false> &> ((lambda at test/allow_list/unit.cpp:505:26) &, const cbor::schema<unit::car>::borrowed_accessor<unit::wheel, false> &) noexcept(is_nothrow_invocable_v<(lambda at test/allow_list/unit.cpp:505:26) &, const cbor::schema<unit::car>::borrowed_accessor<unit::wheel, false> &>)
+function		invoke	invoke_result_t<(lambda at test/allow_list/unit.cpp:505:26) &, const cbor::schema<unit::car>::borrowed_accessor<unit::wheel, true> &> ((lambda at test/allow_list/unit.cpp:505:26) &, const cbor::schema<unit::car>::borrowed_accessor<unit::wheel, true> &) noexcept(is_nothrow_invocable_v<(lambda at test/allow_list/unit.cpp:505:26) &, const cbor::schema<unit::car>::borrowed_accessor<unit::wheel, true> &>)
+function		invoke	invoke_result_t<(lambda at test/allow_list/unit.cpp:511:33) &, const cbor::schema<unit::car>::borrowed_accessor<unit::point, false> &> ((lambda at test/allow_list/unit.cpp:511:33) &, const cbor::schema<unit::car>::borrowed_accessor<unit::point, false> &) noexcept(is_nothrow_invocable_v<(lambda at test/allow_list/unit.cpp:511:33) &, const cbor::schema<unit::car>::borrowed_accessor<unit::point, false> &>)
+function		invoke	invoke_result_t<(lambda at test/allow_list/unit.cpp:511:33) &, const cbor::schema<unit::car>::borrowed_accessor<unit::point, true> &> ((lambda at test/allow_list/unit.cpp:511:33) &, const cbor::schema<unit::car>::borrowed_accessor<unit::point, true> &) noexcept(is_nothrow_invocable_v<(lambda at test/allow_list/unit.cpp:511:33) &, const cbor::schema<unit::car>::borrowed_accessor<unit::point, true> &>)
+function		invoke	invoke_result_t<(lambda at test/allow_list/unit.cpp:532:26) &, const cbor::schema<unit::car>::borrowed_accessor<unit::point, false> &> ((lambda at test/allow_list/unit.cpp:532:26) &, const cbor::schema<unit::car>::borrowed_accessor<unit::point, false> &) noexcept(is_nothrow_invocable_v<(lambda at test/allow_list/unit.cpp:532:26) &, const cbor::schema<unit::car>::borrowed_accessor<unit::point, false> &>)
+function		invoke	invoke_result_t<(lambda at test/allow_list/unit.cpp:532:26) &, const cbor::schema<unit::car>::borrowed_accessor<unit::point, true> &> ((lambda at test/allow_list/unit.cpp:532:26) &, const cbor::schema<unit::car>::borrowed_accessor<unit::point, true> &) noexcept(is_nothrow_invocable_v<(lambda at test/allow_list/unit.cpp:532:26) &, const cbor::schema<unit::car>::borrowed_accessor<unit::point, true> &>)
 function		move	typename std::remove_reference<cbor::schema<unit::car>::accessor<std::vector<unit::point, std::allocator<unit::point>>, false> &>::type &&(cbor::schema<unit::car>::accessor<std::vector<unit::point>, false> &) noexcept
 function		move	typename std::remove_reference<cbor::schema<unit::car>::accessor<std::vector<unit::point, std::allocator<unit::point>>, true> &>::type &&(cbor::schema<unit::car>::accessor<std::vector<unit::point>> &) noexcept
 function		move	typename std::remove_reference<cbor::schema<unit::car>::accessor<unit::point, false> &>::type &&(cbor::schema<unit::car>::accessor<unit::point, false> &) noexcept
@@ -3008,3 +3008,124 @@ member	std::vector<held_piece>	operator=	std::vector<held_piece>
 member	std::vector<held_piece>	operator[]	reference (size_type) noexcept
 member	std::vector<held_piece>	push_back	typename std::remove_reference<cbor::sequence_reader::held_piece &>::type
 member	std::vector<held_piece>	resize	size_t
+# encode.hpp. It writes each byte through the sink of the core. What stands here: the results that it returns, its
+# own functions under a name that depends on a template parameter, the containers of the search for shared
+# references and of the pieces of encode_iov, the span over a block of the library that a window maker of the core
+# takes, the forms of an output in a requires-expression, and the writer of the caller.
+cast	bool		sink<Wide>
+cast	rfc8949::simple_information		std::uint8_t
+cast	std::span<char, 1024UL>		std::array<char, inline_buffer_size>
+construct	const_iterator		void (const __normal_iterator<unsigned long *, std::vector<unsigned long, std::allocator<unsigned long>>> &) noexcept
+construct	ref<std::span<const iovec>>		void (std::shared_ptr<const void>, std::span<const iovec>)
+construct	result<ref<std::span<const iovec>>>		void (std::expected<cbor::ref<std::span<const iovec>>, cbor::error> &&)
+construct	result<std::string>		void (std::expected<std::basic_string<char>, cbor::error> &&)
+construct	std::array<char, inline_buffer_size>		void () noexcept
+construct	std::expected<ref<std::span<const iovec>>, error>		void (cbor::ref<std::span<const iovec>> &&) noexcept(is_nothrow_constructible_v<cbor::ref<std::span<const iovec>>, cbor::ref<std::span<const iovec>>>)
+construct	std::expected<ref<std::span<const iovec>>, error>		void (unexpected<cbor::error> &&) noexcept(is_nothrow_constructible_v<cbor::error, cbor::error>)
+construct	std::expected<std::uint64_t, error>		void (const unsigned long &&) noexcept(is_nothrow_constructible_v<unsigned long, const unsigned long>)
+construct	std::expected<std::uint64_t, error>		void (unexpected<cbor::error> &&) noexcept(is_nothrow_constructible_v<cbor::error, cbor::error>)
+construct	std::expected<std::uint64_t, error>		void (unsigned long &&) noexcept(is_nothrow_constructible_v<unsigned long, unsigned long>)
+construct	std::expected<void, error>		void (const expected<void, cbor::error> &) noexcept
+construct	std::optional<detail::heads::head>		void (nullopt_t) noexcept
+construct	std::ranges::subrange<cbor::item::array_iterator, cbor::item::array_iterator, std::ranges::subrange_kind::sized> const		void (subrange<cbor::item::array_iterator, cbor::item::array_iterator, std::ranges::subrange_kind::sized> &&) noexcept
+construct	std::ranges::subrange<cbor::item::map_iterator, cbor::item::map_iterator, std::ranges::subrange_kind::sized> const		void (subrange<cbor::item::map_iterator, cbor::item::map_iterator, std::ranges::subrange_kind::sized> &&) noexcept
+construct	std::shared_ptr<const void>		void (const shared_ptr<const cbor::item> &) noexcept
+construct	std::shared_ptr<const void>		void (shared_ptr<cbor::detail::encoding::iov_writer::storage> &&) noexcept
+construct	std::span<char, 1024UL>		void (array<char, 1024UL> &) noexcept
+construct	std::span<char, 16>		void (const span<char, 16> &) noexcept
+construct	std::span<char, 18446744073709551615UL>		void (const span<char> &) noexcept
+construct	std::span<char>		void () noexcept
+construct	std::span<const char>		void (array<char, 1024UL> &) noexcept
+construct	std::span<const char>		void (const span<char, 18446744073709551615UL> &) noexcept
+construct	std::span<const iovec>		void (const span<const iovec> &) noexcept
+construct	std::span<const iovec>		void (std::vector<iovec> &) noexcept(noexcept(ranges::data(__range)) && noexcept(ranges::size(__range)))
+construct	std::span<remove_reference_t<ranges::range_reference_t<std::basic_string<char, std::char_traits<char>, std::allocator<char>> &>>>		void (std::basic_string<char> &) noexcept(noexcept(ranges::data(__range)) && noexcept(ranges::size(__range)))
+construct	std::span<remove_reference_t<ranges::range_reference_t<std::vector<char, std::allocator<char>> &>>>		void (std::vector<char> &) noexcept(noexcept(ranges::data(__range)) && noexcept(ranges::size(__range)))
+construct	std::span<remove_reference_t<ranges::range_reference_t<std::vector<std::byte, std::allocator<std::byte>> &>>>		void (std::vector<std::byte> &) noexcept(noexcept(ranges::data(__range)) && noexcept(ranges::size(__range)))
+construct	std::span<remove_reference_t<ranges::range_reference_t<std::vector<unsigned char, std::allocator<unsigned char>> &>>>		void (std::vector<unsigned char> &) noexcept(noexcept(ranges::data(__range)) && noexcept(ranges::size(__range)))
+construct	std::span<std::byte, 16>		void (const span<std::byte, 16> &) noexcept
+construct	std::span<unsigned char, 16>		void (const span<unsigned char, 16> &) noexcept
+construct	std::unordered_map<std::size_t, std::uint64_t>		void () noexcept
+construct	std::vector<iovec>		void () noexcept
+construct	std::vector<std::shared_ptr<const void>>		void () noexcept
+construct	std::vector<std::size_t>		void () noexcept
+construct	std::vector<std::vector<char>>		void () noexcept
+construct	typename std::remove_reference<cbor::detail::sink<false> &>::type		void (sink<false> &&) noexcept
+construct	typename std::remove_reference<cbor::detail::sink<true> &>::type		void (sink<true> &&) noexcept
+dependent		allocate	
+dependent		append_to	
+dependent		close	
+dependent		flush	
+dependent		for_each_child	
+dependent		head	
+dependent		put	
+dependent		std::span	
+dependent		string	
+dependent		write	
+dependent		write_edge	
+dependent		write_from	
+dependent		write_into	
+dependent		write_into_target	
+dependent		write_item	
+dependent		write_items	
+dependent		written	
+function		exchange	unsigned long (unsigned long &, int &&) noexcept(__and_<is_nothrow_move_constructible<unsigned long>, is_nothrow_assignable<unsigned long &, int>>::value)
+function		forward	std::basic_string<char> &(typename std::remove_reference<std::basic_string<char, std::char_traits<char>, std::allocator<char>> &>::type &) noexcept
+function		forward	std::span<char, 16> &&(typename std::remove_reference<std::span<char, 16>>::type &) noexcept
+function		forward	std::span<std::byte, 16> &&(typename std::remove_reference<std::span<std::byte, 16>>::type &) noexcept
+function		forward	std::span<unsigned char, 16> &&(typename std::remove_reference<std::span<unsigned char, 16>>::type &) noexcept
+function		forward	std::vector<std::byte> &(typename std::remove_reference<std::vector<std::byte, std::allocator<std::byte>> &>::type &) noexcept
+function		forward	std::vector<unsigned char> &(typename std::remove_reference<std::vector<unsigned char, std::allocator<unsigned char>> &>::type &) noexcept
+function		forward	writer_target &&(typename std::remove_reference<writer_target>::type &) noexcept
+function		get	const typename tuple_element<0UL, pair<cbor::item, cbor::item>>::type &&(const pair<cbor::item, cbor::item> &&) noexcept
+function		get	const typename tuple_element<1UL, pair<cbor::item, cbor::item>>::type &&(const pair<cbor::item, cbor::item> &&) noexcept
+function		make_shared	shared_ptr<_NonArray<cbor::detail::encoding::iov_writer::storage>> ()
+function		move	typename std::remove_reference<cbor::detail::sink<false> &>::type &&(cbor::detail::sink<false> &) noexcept
+function		move	typename std::remove_reference<cbor::detail::sink<true> &>::type &&(cbor::detail::sink<true> &) noexcept
+function		move	typename std::remove_reference<std::shared_ptr<cbor::detail::encoding::iov_writer::storage> &>::type &&(std::shared_ptr<cbor::detail::encoding::iov_writer::storage> &) noexcept
+function		operator()	bool (std::vector<unsigned long> &, const unsigned long &, std::ranges::less, std::identity) const
+function		operator()	borrowed_iterator_t<std::vector<unsigned long, std::allocator<unsigned long>> &> (std::vector<unsigned long> &, std::ranges::less, std::identity) const
+function		operator()	borrowed_subrange_t<std::vector<unsigned long, std::allocator<unsigned long>> &> (std::vector<unsigned long> &, std::ranges::equal_to, std::identity) const
+function		operator*	const cbor::item &() const & [[clang::lifetimebound]]
+function		operator*	std::ranges::subrange<cbor::item::array_iterator, cbor::item::array_iterator, std::ranges::subrange_kind::sized> &&() && noexcept
+function		operator*	std::ranges::subrange<cbor::item::map_iterator, cbor::item::map_iterator, std::ranges::subrange_kind::sized> &&() && noexcept
+function		operator=	expected<void, cbor::error> &(expected<void, cbor::error> &&) noexcept(__and_v<is_nothrow_move_constructible<cbor::error>, is_nothrow_move_assignable<cbor::error>>)
+function		operator=	span<char> &(const span<char> &) noexcept
+function		operator==	bool (const _Node_iterator<std::pair<const unsigned long, unsigned long>, false, false> &, const _Node_iterator<std::pair<const unsigned long, unsigned long>, false, false> &) noexcept
+function		to_underlying	underlying_type_t<cbor::major_type> (cbor::major_type) noexcept
+member	const borrowed_subrange_t<std::vector<unsigned long, std::allocator<unsigned long>> &>	begin	
+member	const borrowed_subrange_t<std::vector<unsigned long, std::allocator<unsigned long>> &>	end	
+member	const std::expected<std::uint64_t, error>	error	
+member	const std::expected<std::uint64_t, error>	operator bool	
+member	const std::expected<void, std::errc>	error	
+member	const std::expected<void, std::errc>	operator bool	
+member	const std::optional<detail::heads::head>	operator bool	
+member	const std::span<const cbor::detail::dom::node>	size	
+member	const std::unordered_map<unsigned long, unsigned long>	contains	const std::size_t
+member	const std::vector<unsigned long>	empty	
+member	std::basic_string<char>	resize	std::size_t
+member	std::expected<void, error>	error	
+member	std::ranges::subrange<cbor::item::array_iterator, cbor::item::array_iterator, std::ranges::subrange_kind::sized> const	begin	
+member	std::ranges::subrange<cbor::item::array_iterator, cbor::item::array_iterator, std::ranges::subrange_kind::sized> const	end	
+member	std::ranges::subrange<cbor::item::map_iterator, cbor::item::map_iterator, std::ranges::subrange_kind::sized> const	begin	
+member	std::ranges::subrange<cbor::item::map_iterator, cbor::item::map_iterator, std::ranges::subrange_kind::sized> const	end	
+member	std::unordered_map<std::size_t, std::uint64_t>	clear	
+member	std::unordered_map<std::size_t, std::uint64_t>	emplace	const std::size_t, const std::uint64_t
+member	std::unordered_map<std::size_t, std::uint64_t>	emplace	const std::size_t, int
+member	std::unordered_map<std::size_t, std::uint64_t>	end	
+member	std::unordered_map<std::size_t, std::uint64_t>	erase	const std::size_t
+member	std::unordered_map<std::size_t, std::uint64_t>	find	const std::size_t
+member	std::vector<iovec>	push_back	iovec
+member	std::vector<std::byte>	resize	std::size_t
+member	std::vector<std::shared_ptr<const void>>	push_back	typename std::remove_reference<std::shared_ptr<const void> &>::type
+member	std::vector<std::size_t>	erase	const_iterator, const_iterator
+member	std::vector<std::size_t>	push_back	const std::size_t
+member	std::vector<std::vector<char>>	back	
+member	std::vector<std::vector<char>>	emplace_back	const std::size_t
+member	writer	append	std::string_view
+member	writer	done	std::size_t
+member	writer_target	allocate	std::size_t
+# encode.hpp, code from before the core: the bignum conversion of head.hpp and the float conversion of ieee754.hpp.
+# They read no byte of an output. An entry goes when its header is ported.
+function		convert_bignum_to_integer	std::optional<head> (const std::uint64_t, const std::span<const std::byte>)
+function		encode_float	std::uint64_t (const rfc8949::simple_information, const double)

@@ -33,6 +33,7 @@
 #include <sys/uio.h>
 #endif
 
+#include "core.hpp"
 #include "error.hpp"
 #include "validity.hpp"
 #include "head.hpp"
@@ -90,125 +91,57 @@ result<ref<std::span<iovec const>>> encode_iov(owning<item> const &root);
 namespace detail
 {
 
-template <class C>
-struct container_message {
-    C &container;
-
-    template <class E>
-        requires std::same_as<E, char> || std::same_as<E, std::byte>
-    std::expected<void, std::errc> append(std::span<E const> const part)
-    {
-        std::size_t const at = std::ranges::size(container);
-        container.resize(at + part.size());
-        std::ranges::copy(std::as_bytes(part), std::as_writable_bytes(std::span(container).subspan(at)).begin());
-        return {};
-    }
-
-    std::expected<void, std::errc> append(std::string_view const part)
-    {
-        return append(std::span(part));
-    }
-
-    std::expected<void, std::errc> done(std::size_t)
-    {
-        return {};
-    }
-};
-
-template <class B>
-struct span_message {
-    std::span<B> out;
-    std::size_t used;
-
-    template <class E>
-        requires std::same_as<E, char> || std::same_as<E, std::byte>
-    std::expected<void, std::errc> append(std::span<E const> const part)
-    {
-        if (auto const fits = detail::validity::check_space_left(part.size(), out.size() - used); !fits)
-            [[unlikely]]
-            return fits;
-        std::ranges::copy(std::as_bytes(part), std::as_writable_bytes(out.subspan(used).first(part.size())).begin());
-        used += part.size();
-        return {};
-    }
-
-    std::expected<void, std::errc> append(std::string_view const part)
-    {
-        return append(std::span(part));
-    }
-
-    std::expected<void, std::errc> done(std::size_t)
-    {
-        return {};
-    }
-};
-
-template <class Target>
-    requires is_target_v<std::remove_reference_t<Target>>
-decltype(auto) message_of(Target &&target, std::size_t const hint)
-{
-    using U = std::remove_cvref_t<Target>;
-    if constexpr (requires { typename U::element_type; } && requires { std::span(target); } &&
-                  !requires { target.resize(std::size_t{}); })
-        return span_message<typename U::element_type>{target, 0};
-    else if constexpr (byte_container<U>)
-        return container_message<U>{target};
-    else
-        return target.allocate(hint);
-}
-
 class encoding
 {
 public:
     static constexpr std::size_t block_size = CBOR_ENCODER_BLOCK_SIZE;
-    static constexpr std::size_t item_size_max = detail::heads::initial_byte_size + sizeof(std::uint64_t);
     static constexpr std::size_t copybreak = CBOR_ENCODER_COPYBREAK;
-    static_assert(block_size >= item_size_max, "A block must hold one whole head or float.");
+    static_assert(block_size >= head::widest_size, "A block must hold one whole head or float.");
     static constexpr std::size_t inline_buffer_size = CBOR_ENCODER_INLINE_BUFFER_SIZE;
-    static constexpr std::size_t short_copy = 32;
-    static_assert(inline_buffer_size >= item_size_max, "The inline buffer must hold one whole head or float.");
+    static_assert(inline_buffer_size >= head::widest_size, "The inline buffer must hold one whole head or float.");
 
-private:
-    template <class Writer>
-    struct binary_writer;
-
-#if __has_include(<sys/uio.h>)
-    class iov_writer;
-#endif
-
-public:
     template <class Target>
     static std::expected<std::size_t, error> encode_into(Target &&target, item const root);
 
     static std::expected<std::string, error> encode_to_string(item const root);
 
 private:
-    struct head_parts {
-        major_type major;
-        std::uint8_t info;
-        std::uint64_t argument;
-    };
+    struct size_of_items;
 
-    static head_parts head_of(item const node);
-    static head_parts head_of(item const node, cbor::type t);
-    static std::optional<detail::heads::head> integer_of_bignum(item const node);
+    template <bool Wide>
+    struct one_window;
+
+    template <class Writer>
+    struct through_block;
+
+#if __has_include(<sys/uio.h>)
+    class iov_writer;
+
+    template <bool Refers>
+    struct into_blocks;
+#endif
+
+    static bytes part_of_block(std::span<char const> block, std::size_t first, std::size_t size) noexcept;
+    static head head_with(major_type major, std::uint8_t info, std::uint64_t argument) noexcept;
+    static head head_of(item const node) noexcept;
+    static head head_of(item const node, cbor::type t) noexcept;
+    static std::optional<detail::heads::head> integer_of_bignum(item const node) noexcept;
     template <class F>
     static std::expected<void, error> for_each_child(item const node, F &&f);
-    template <bool AppendRef, class Writer>
-    static std::expected<void, error> encode_items(binary_writer<Writer> &out, item const root);
-    template <bool AppendRef, class Writer>
-    static std::expected<void, std::errc> encode_head_and_payload(binary_writer<Writer> &out, item const node,
-                                                                  head_parts const &head)
-        requires(!AppendRef || binary_writer<Writer>::blocks);
-    template <class Writer>
-    static std::expected<void, std::errc> encode_sharedref(binary_writer<Writer> &out, std::uint64_t index);
+    template <class Out>
+    static std::expected<void, error> write_items(Out &out, item const root) noexcept(
+        noexcept(out.head(head{})) && noexcept(out.string(root)));
+    template <class Out>
+    static std::expected<void, error> write_item(Out &out, item const node, head const &h);
 
     class depth_first_search;
 
-    template <bool AppendRef, class Writer>
-    static std::expected<void, error> encode_tree(binary_writer<Writer> &out, item const root);
+    template <class Target, class Walk>
+    static std::expected<std::size_t, error> write_into_target(Target &&target, Walk const &walk);
 
 #if __has_include(<sys/uio.h>)
+    template <bool Refers>
+    static std::expected<ref<std::span<iovec const>>, error> encode_iov_of(iov_writer &writer, item const root);
     static std::expected<ref<std::span<iovec const>>, error> encode_iov_of(item const root);
     static std::expected<ref<std::span<iovec const>>, error> encode_iov_of(owning<item> const &root);
 #endif
@@ -299,189 +232,99 @@ result<std::string> encode(item const root);
  */
 result<std::string> encode(owning<item> const &tree);
 
+struct detail::encoding::size_of_items {
+    std::size_t bytes = 0;
+
+    bool head(detail::head const h) noexcept
+    {
+        bytes = detail::saturating_add(bytes, h.size());
+        return true;
+    }
+
+    bool string(item const node) noexcept
+    {
+        bytes = detail::saturating_add(bytes, node.length());
+        return true;
+    }
+
+    error failure() const noexcept
+    {
+        return error::value_too_large;
+    }
+};
+
+template <bool Wide>
+struct detail::encoding::one_window {
+    sink<Wide> rest;
+
+    CBOR_ALWAYS_INLINE bool head(detail::head const h) noexcept
+    {
+        rest = write_head(std::move(rest), h);
+        return static_cast<bool>(rest);
+    }
+
+    CBOR_ALWAYS_INLINE bool string(item const node) noexcept
+    {
+        rest = std::move(rest).put(node.bytes_of_string());
+        return static_cast<bool>(rest);
+    }
+
+    error failure() const noexcept
+    {
+        return error::no_buffer_space;
+    }
+};
+
 template <class Writer>
-struct detail::encoding::binary_writer {
-    static constexpr bool direct = std::same_as<Writer, detail::span_message<char>>;
-#if __has_include(<sys/uio.h>)
-    static constexpr bool blocks = std::same_as<Writer, detail::encoding::iov_writer>;
-#else
-    static constexpr bool blocks = false;
-#endif
-
+struct detail::encoding::through_block {
     Writer &writer;
-    std::conditional_t<direct || blocks, std::span<char>, std::array<char, inline_buffer_size>> block;
+    std::array<char, inline_buffer_size> block;
     std::size_t used = 0;
-    std::size_t closed = 0;
     std::size_t written = 0;
+    std::errc refused{};
 
-    explicit binary_writer(Writer &w) : writer(w)
+    explicit through_block(Writer &w) noexcept : writer(w)
     {
-        if constexpr (direct) {
-            block = w.out;
-            used = w.used;
-        } else if constexpr (blocks) {
-            take_block(item_size_max);
-        }
     }
 
-    void take_block(std::size_t const needed)
-        requires blocks
+    bool keep(std::expected<void, std::errc> const &appended)
     {
-        block = writer.preallocate(std::max(needed, block_size));
-        used = 0;
-        closed = 0;
+        if (appended) [[likely]]
+            return true;
+        refused = appended.error();
+        return false;
     }
 
-    std::expected<void, std::errc> refill(std::size_t const needed)
+    bool flush()
     {
-        if constexpr (blocks) {
-            if (auto const r = flush(); !r) [[unlikely]]
-                return r;
-            take_block(needed);
-            return {};
-        } else {
-            return flush();
-        }
+        std::size_t const size = std::exchange(used, 0);
+        written += size;
+        return keep(writer.append(part_of_block(block, 0, size).text()));
     }
 
-    std::expected<void, std::errc> flush()
+    bool head(detail::head const h)
     {
-        if constexpr (direct) {
-            written += used - writer.used;
-            writer.used = used;
-            return {};
-        } else if constexpr (blocks) {
-            std::size_t const size = used - closed;
-            std::span<char> const part = block.subspan(closed).first(size);
-            closed = used;
-            written += size;
-            writer.postallocate(part);
-            return {};
-        } else {
-            std::size_t const size = used;
-            used = 0;
-            written += size;
-            return writer.append(std::string_view(std::span(block).first(size)));
-        }
+        auto const write = [h](sink<true> s) noexcept { return write_head(std::move(s), h); };
+        if (sink<true>::write_into(std::span(block), used, write)) [[likely]]
+            return true;
+        return flush() && sink<true>::write_into(std::span(block), used, write);
     }
 
-    CBOR_ALWAYS_INLINE std::expected<void, std::errc> encode_head(major_type const major, std::uint8_t const info, std::uint64_t const argument)
+    bool string(item const node)
     {
-        if constexpr (!direct) {
-            if (!detail::validity::bytes_fit(detail::heads::head_size_max, block.size() - used)) [[unlikely]]
-                if (auto const r = refill(item_size_max); !r) [[unlikely]]
-                    return r;
-            std::array<char, detail::heads::head_size_max> head;
-            std::size_t const size = detail::heads::head_encode(head, major, info, argument);
-            std::ranges::copy(head, std::span(block).subspan(used).begin());
-            used += size;
-            return {};
-        } else {
-            std::span<char> const out = block;
-            std::size_t const at = used;
-            std::size_t const size = detail::heads::initial_byte_size + detail::heads::argument_size(info);
-            if (!detail::validity::bytes_fit(size, out.size() - at)) [[unlikely]]
-                return std::unexpected(std::errc::no_buffer_space);
-            used = at + detail::heads::write_head(out.first(at + size), at, major, info, argument);
-            return {};
-        }
+        detail::bytes const run = node.bytes_of_string();
+        if (sink<true>::write_into(std::span(block), used,
+                                   [run](sink<true> s) noexcept { return std::move(s).put(run); })) [[likely]]
+            return true;
+        if (!flush()) [[unlikely]]
+            return false;
+        written += run.size();
+        return keep(writer.append(run.text()));
     }
 
-    CBOR_ALWAYS_INLINE std::expected<void, std::errc> encode_head(major_type const major, std::uint64_t const argument)
+    error failure() const noexcept
     {
-        if (!direct && detail::validity::bytes_fit(detail::heads::head_size_max, block.size() - used)) [[likely]] {
-            std::span<char> const out = block;
-            used += detail::heads::head_encode(out.subspan(used).template first<detail::heads::head_size_max>(), major,
-                                       detail::heads::preferred_argument_info(argument), argument);
-            return {};
-        }
-        return encode_head(major, detail::heads::preferred_argument_info(argument), argument);
-    }
-
-    CBOR_ALWAYS_INLINE std::expected<void, std::errc>
-    encode_short_payload(std::span<char const, short_copy> const from, std::size_t const size)
-    {
-        if constexpr (!direct && !blocks) {
-            if (detail::validity::bytes_fit(short_copy, block.size() - used)) [[likely]] {
-                std::ranges::copy(from, std::span(block).subspan(used).template first<short_copy>().begin());
-                used += size;
-                return {};
-            }
-        }
-        return encode_payload(std::span<char const>(from).first(size));
-    }
-
-    template <class E>
-    static void copy_into(std::span<E const> const from, std::span<char> const to)
-    {
-        std::ranges::copy(std::as_bytes(from), std::as_writable_bytes(to.first(from.size())).begin());
-    }
-
-    template <class E>
-        requires std::same_as<E, char> || std::same_as<E, std::byte>
-    CBOR_ALWAYS_INLINE std::expected<void, std::errc> encode_payload(std::span<E const> const bytes)
-    {
-        std::span<char> const out = block;
-        std::size_t const at = used;
-        if (bytes.size() <= out.size() - at) [[likely]] {
-            copy_into(bytes, out.subspan(at));
-            used = at + bytes.size();
-            return {};
-        }
-        if constexpr (direct) {
-            return std::unexpected(std::errc::no_buffer_space);
-        } else if constexpr (blocks) {
-            std::size_t const first = out.size() - at;
-            copy_into(bytes.first(first), out.subspan(at));
-            used = out.size();
-            std::span<E const> const rest = bytes.subspan(first);
-            if (auto const r = refill(rest.size()); !r) [[unlikely]]
-                return r;
-            copy_into(rest, block);
-            used = rest.size();
-            return {};
-        } else if constexpr (std::same_as<E, char>) {
-            if (auto const r = flush(); !r) [[unlikely]]
-                return r;
-            written += bytes.size();
-            return writer.append(std::string_view(bytes));
-        } else if constexpr (requires { writer.append(bytes); }) {
-            if (auto const r = flush(); !r) [[unlikely]]
-                return r;
-            written += bytes.size();
-            return writer.append(bytes);
-        } else {
-            std::span<E const> rest = bytes;
-            while (!rest.empty()) {
-                if (auto const r = flush(); !r) [[unlikely]]
-                    return r;
-                std::size_t const part = std::min(rest.size(), block.size());
-                copy_into(rest.first(part), block);
-                used = part;
-                rest = rest.subspan(part);
-            }
-            return {};
-        }
-    }
-
-    std::expected<void, std::errc> append_ref(std::span<std::byte const> const piece)
-        requires blocks
-    {
-        if (auto const r = flush(); !r) [[unlikely]]
-            return r;
-        written += piece.size();
-        writer.append_ref(piece);
-        return {};
-    }
-
-    auto release()
-        requires blocks
-    {
-        std::ignore = flush();
-        block = {};
-        used = 0;
-        closed = 0;
-        return writer.release();
+        return detail::validity::writer_error(refused);
     }
 };
 
@@ -502,19 +345,15 @@ class detail::encoding::iov_writer
         return std::span(kept->blocks.back());
     }
 
-    void append_ref(std::span<std::byte const> const piece)
+    void append_ref(detail::bytes const piece)
     {
-        iovec v{};
-        v.iov_base = const_cast<std::byte *>(piece.data());
-        v.iov_len = piece.size();
-        kept->pieces.push_back(v);
+        kept->pieces.push_back(piece.piece());
     }
 
-    void postallocate(std::span<char> const part)
+    void postallocate(detail::bytes const part)
     {
-        if (part.empty())
-            return;
-        append_ref(std::as_bytes(part));
+        if (part.size() != 0)
+            append_ref(part);
     }
 
     void push_owner(std::shared_ptr<void const> owner)
@@ -530,53 +369,122 @@ class detail::encoding::iov_writer
 
     friend class detail::encoding;
 };
+
+template <bool Refers>
+struct detail::encoding::into_blocks {
+    iov_writer &writer;
+    std::span<char> block{};
+    std::size_t used = 0;
+    std::size_t closed = 0;
+
+    void close()
+    {
+        writer.postallocate(part_of_block(block, closed, used - closed));
+        closed = used;
+    }
+
+    void take_block(std::size_t const needed)
+    {
+        close();
+        block = writer.preallocate(std::max(needed, block_size));
+        used = 0;
+        closed = 0;
+    }
+
+    bool head(detail::head const h)
+    {
+        auto const write = [h](sink<true> s) noexcept { return write_head(std::move(s), h); };
+        if (sink<true>::write_into(block, used, write)) [[likely]]
+            return true;
+        take_block(head::widest_size);
+        return sink<true>::write_into(block, used, write);
+    }
+
+    bool string(item const node)
+    {
+        detail::bytes const run = node.bytes_of_string();
+        if constexpr (Refers) {
+            if (run.size() > copybreak) {
+                close();
+                writer.append_ref(run);
+                return true;
+            }
+        }
+        auto const write = [run](sink<true> s) noexcept { return std::move(s).put(run); };
+        if (sink<true>::write_into(block, used, write)) [[likely]]
+            return true;
+        take_block(run.size());
+        return sink<true>::write_into(block, used, write);
+    }
+
+    error failure() const noexcept
+    {
+        return error::no_buffer_space;
+    }
+};
 #endif
 
-inline detail::encoding::head_parts detail::encoding::head_of(item const node)
+inline detail::bytes detail::encoding::part_of_block(std::span<char const> const block, std::size_t const first,
+                                                    std::size_t const size) noexcept
+{
+    return detail::read_with_new_budget(std::string_view(block),
+                                        [first, size](detail::cursor c, detail::budget &) noexcept {
+                                            return std::move(c).skip(first).take(size).value;
+                                        });
+}
+
+inline detail::head detail::encoding::head_with(major_type const major, std::uint8_t const info,
+                                                std::uint64_t const argument) noexcept
+{
+    return {argument,
+            static_cast<std::uint8_t>(std::to_underlying(major) << head::additional_information_bits | info)};
+}
+
+inline detail::head detail::encoding::head_of(item const node) noexcept
 {
     return head_of(node, node.type());
 }
 
-inline detail::encoding::head_parts detail::encoding::head_of(item const node, cbor::type const t)
+inline detail::head detail::encoding::head_of(item const node, cbor::type const t) noexcept
 {
     std::uint8_t const info = node.additional_information();
     switch (t) {
     case cbor::type::unsigned_integer:
-        return {major_type::unsigned_integer, info, node.argument()};
+        return head_with(major_type::unsigned_integer, info, node.argument());
     case cbor::type::negative_integer:
-        return {major_type::negative_integer, info, node.argument()};
+        return head_with(major_type::negative_integer, info, node.argument());
     case cbor::type::byte_string:
-        return {major_type::byte_string, info, node.length()};
+        return head_with(major_type::byte_string, info, node.length());
     case cbor::type::text_string:
-        return {major_type::text_string, info, node.length()};
+        return head_with(major_type::text_string, info, node.length());
     case cbor::type::array:
-        return {major_type::array, info, node.length()};
+        return head_with(major_type::array, info, node.length());
     case cbor::type::map:
-        return {major_type::map, info, node.length()};
+        return head_with(major_type::map, info, node.length());
     case cbor::type::unsigned_bignum:
     case cbor::type::negative_bignum:
     case cbor::type::tag:
     case cbor::type::typed_array:
-        return {major_type::tag, info, node.node().m_value};
+        return head_with(major_type::tag, info, node.node().m_value);
     case cbor::type::shared_reference:
-        return {major_type::tag,
-                detail::heads::preferred_argument_info(std::to_underlying(rfc8949::tag_number::sharedref)),
-                std::to_underlying(rfc8949::tag_number::sharedref)};
+        return head_with(major_type::tag,
+                         detail::heads::preferred_argument_info(std::to_underlying(rfc8949::tag_number::sharedref)),
+                         std::to_underlying(rfc8949::tag_number::sharedref));
     case cbor::type::false_value:
     case cbor::type::true_value:
     case cbor::type::null:
     case cbor::type::undefined:
-        return {major_type::simple, info, info};
+        return head_with(major_type::simple, info, info);
     case cbor::type::simple_value:
-        return {major_type::simple, info, node.node().m_value};
+        return head_with(major_type::simple, info, node.node().m_value);
     case cbor::type::half_float:
     case cbor::type::single_float:
     case cbor::type::double_float:
-        return {major_type::simple, info,
-                detail::ieee754::encode_float(static_cast<rfc8949::simple_information>(info),
-                                              std::bit_cast<double>(node.node().m_value))};
+        return head_with(major_type::simple, info,
+                         detail::ieee754::encode_float(static_cast<rfc8949::simple_information>(info),
+                                                       std::bit_cast<double>(node.node().m_value)));
     }
-    return {major_type::simple, info, info};
+    return head_with(major_type::simple, info, info);
 }
 
 template <class F>
@@ -610,33 +518,7 @@ std::expected<void, error> detail::encoding::for_each_child(item const node, F &
     }
 }
 
-template <bool AppendRef, class Writer>
-CBOR_ALWAYS_INLINE inline std::expected<void, std::errc> detail::encoding::encode_head_and_payload(binary_writer<Writer> &out, item const node,
-                                                                 head_parts const &head)
-    requires(!AppendRef || binary_writer<Writer>::blocks)
-{
-    std::expected<void, std::errc> written = out.encode_head(head.major, head.info, head.argument);
-    if (head.major != major_type::byte_string && head.major != major_type::text_string)
-        return written;
-    if constexpr (AppendRef)
-        if (written && node.length() > copybreak)
-            return out.append_ref(node.bytes());
-    if (written)
-        written = out.encode_payload(node.bytes());
-    return written;
-}
-
-template <class Writer>
-std::expected<void, std::errc> detail::encoding::encode_sharedref(binary_writer<Writer> &out, std::uint64_t const index)
-{
-    std::expected<void, std::errc> const written =
-        out.encode_head(major_type::tag, std::to_underlying(rfc8949::tag_number::sharedref));
-    if (!written) [[unlikely]]
-        return written;
-    return out.encode_head(major_type::unsigned_integer, index);
-}
-
-inline std::optional<detail::heads::head> detail::encoding::integer_of_bignum(item const node)
+inline std::optional<detail::heads::head> detail::encoding::integer_of_bignum(item const node) noexcept
 {
     cbor::type const t = node.type();
     if (t != cbor::type::unsigned_bignum && t != cbor::type::negative_bignum) [[likely]]
@@ -647,66 +529,37 @@ inline std::optional<detail::heads::head> detail::encoding::integer_of_bignum(it
     return detail::heads::convert_bignum_to_integer(node.node().m_value, content.bytes());
 }
 
-template <bool AppendRef, class Writer>
-std::expected<void, error> detail::encoding::encode_items(binary_writer<Writer> &out, item const root)
+template <class Out>
+CBOR_ALWAYS_INLINE inline std::expected<void, error> detail::encoding::write_item(Out &out, item const node,
+                                                                                 head const &h)
 {
-    std::span<dom::node const> const all = root.descendants();
-    for (std::size_t at = 0; at != all.size();) {
+    if (!out.head(h)) [[unlikely]]
+        return std::unexpected(out.failure());
+    unsigned const major = h.major();
+    if (major != std::to_underlying(major_type::byte_string) && major != std::to_underlying(major_type::text_string))
+        return {};
+    if (!out.string(node)) [[unlikely]]
+        return std::unexpected(out.failure());
+    return {};
+}
+
+template <class Out>
+std::expected<void, error> detail::encoding::write_items(Out &out, item const root) noexcept(
+    noexcept(out.head(head{})) && noexcept(out.string(root)))
+{
+    std::size_t const count = root.descendants().size();
+    for (std::size_t at = 0; at != count;) {
         item const node = root.descendant(at);
         cbor::type const t = node.type();
         if (t == cbor::type::unsigned_bignum || t == cbor::type::negative_bignum) [[unlikely]]
-        if (auto const integer = integer_of_bignum(node)) {
-            if (auto const r = out.encode_head(integer->major, integer->info, integer->argument); !r) [[unlikely]]
-                return std::unexpected(detail::validity::writer_error(r.error()));
-            at += dom::kind::width_of(all[at]);
-            continue;
-        }
-        std::expected<void, std::errc> written;
-        if constexpr (!AppendRef) {
-            dom::node const &n = all[at];
-            std::uint8_t const info = dom::kind::info_of(n.m_tag);
-            switch (t) {
-            case cbor::type::unsigned_integer:
-                written = out.encode_head(major_type::unsigned_integer, info, dom::kind::argument_of(n));
-                break;
-            case cbor::type::negative_integer:
-                written = out.encode_head(major_type::negative_integer, info, dom::kind::argument_of(n));
-                break;
-            case cbor::type::text_string:
-            case cbor::type::byte_string: {
-                std::size_t const length = static_cast<std::size_t>(dom::kind::high_of(n.m_tag));
-                written = out.encode_head(t == cbor::type::text_string ? major_type::text_string
-                                                                       : major_type::byte_string,
-                                          info, length);
-                if (written) {
-                    std::span<char const> const padded = root.owner->text.padded();
-                    if (length <= short_copy && detail::validity::bytes_fit(short_copy, padded.size()) &&
-                        n.m_value <= padded.size() - short_copy)
-                        written = out.encode_short_payload(
-                            padded.subspan(static_cast<std::size_t>(n.m_value)).template first<short_copy>(),
-                            length);
-                    else
-                        written = out.encode_payload(std::span<char const>(detail::validity::checked_substr(
-                            root.owner->text, static_cast<std::size_t>(n.m_value), length)));
-                }
-                break;
+            if (auto const integer = integer_of_bignum(node)) {
+                if (!out.head(head_with(integer->major, integer->info, integer->argument))) [[unlikely]]
+                    return std::unexpected(out.failure());
+                at += node.descendants().size();
+                continue;
             }
-            case cbor::type::array:
-            case cbor::type::map:
-                written = out.encode_head(t == cbor::type::array ? major_type::array : major_type::map, info,
-                                          dom::kind::high_of(n.m_tag));
-                break;
-            default: {
-                head_parts const h = head_of(node, t);
-                written = out.encode_head(h.major, h.info, h.argument);
-                break;
-            }
-            }
-        } else {
-            written = encode_head_and_payload<AppendRef>(out, node, head_of(node, t));
-        }
-        if (!written) [[unlikely]]
-            return std::unexpected(detail::validity::writer_error(written.error()));
+        if (auto const r = write_item(out, node, head_of(node, t)); !r) [[unlikely]]
+            return r;
         ++at;
     }
     return {};
@@ -766,34 +619,30 @@ class detail::encoding::depth_first_search
         return find_back_edges(next, &here);
     }
 
-    template <bool AppendRef, class Writer>
-    std::expected<std::uint64_t, error> write(binary_writer<Writer> &out, item const node, frame const *const up,
-                                              std::uint64_t marks)
+    template <class Out>
+    std::expected<std::uint64_t, error> write(Out &out, item const node, frame const *const up, std::uint64_t marks)
     {
         if (auto const r = detail::validity::check_recursion_limit(); !r) [[unlikely]]
             return std::unexpected(r.error());
         std::uint64_t const index = marks;
         if (!targets.empty() && std::ranges::binary_search(targets, node.index)) [[unlikely]] {
-            if (auto const r = out.encode_head(major_type::tag, std::to_underlying(rfc8949::tag_number::shareable));
-                !r) [[unlikely]]
-                return std::unexpected(detail::validity::writer_error(r.error()));
+            if (!out.head(preferred_head_of_tag(rfc8949::tag_number::shareable))) [[unlikely]]
+                return std::unexpected(out.failure());
             ++marks;
         }
         if (auto const integer = integer_of_bignum(node)) [[unlikely]] {
-            if (auto const r = out.encode_head(integer->major, integer->info, integer->argument); !r) [[unlikely]]
-                return std::unexpected(detail::validity::writer_error(r.error()));
+            if (!out.head(head_with(integer->major, integer->info, integer->argument))) [[unlikely]]
+                return std::unexpected(out.failure());
             return marks;
         }
-        std::expected<void, std::errc> const written =
-            detail::encoding::encode_head_and_payload<AppendRef>(out, node, head_of(node));
-        if (!written) [[unlikely]]
-            return std::unexpected(detail::validity::writer_error(written.error()));
+        if (auto const r = write_item(out, node, head_of(node)); !r) [[unlikely]]
+            return std::unexpected(r.error());
         frame const here{node.index, index, up};
         if (path_in_map) [[unlikely]]
             open.emplace(node.index, index);
         if (auto const r = for_each_child(node,
                                           [this, &out, &here, &marks](item const child) -> std::expected<void, error> {
-                                              auto const m = write_edge<AppendRef>(out, child, here, marks);
+                                              auto const m = write_edge(out, child, here, marks);
                                               if (!m) [[unlikely]]
                                                   return std::unexpected(m.error());
                                               marks = *m;
@@ -806,8 +655,8 @@ class detail::encoding::depth_first_search
         return marks;
     }
 
-    template <bool AppendRef, class Writer>
-    std::expected<std::uint64_t, error> write_edge(binary_writer<Writer> &out, item const child, frame const &here,
+    template <class Out>
+    std::expected<std::uint64_t, error> write_edge(Out &out, item const child, frame const &here,
                                                    std::uint64_t const marks)
     {
         bool const reference = child.type() == cbor::type::shared_reference;
@@ -816,55 +665,103 @@ class detail::encoding::depth_first_search
             enter_path(here);
         if (path_in_map) [[unlikely]] {
             if (auto const at = open.find(next.index); at != open.end()) {
-                std::expected<void, std::errc> const written = detail::encoding::encode_sharedref(out, at->second);
-                if (!written) [[unlikely]]
-                    return std::unexpected(detail::validity::writer_error(written.error()));
+                if (!out.head(preferred_head_of_tag(rfc8949::tag_number::sharedref)) ||
+                    !out.head(head_with(major_type::unsigned_integer,
+                                        detail::heads::preferred_argument_info(at->second), at->second))) [[unlikely]]
+                    return std::unexpected(out.failure());
                 return marks;
             }
         }
-        return write<AppendRef>(out, next, &here, marks);
+        return write(out, next, &here, marks);
+    }
+
+    static head preferred_head_of_tag(rfc8949::tag_number const number) noexcept
+    {
+        return head_with(major_type::tag, detail::heads::preferred_argument_info(std::to_underlying(number)),
+                         std::to_underlying(number));
     }
 
 public:
-    template <bool AppendRef, class Writer>
-    std::expected<void, error> encode(binary_writer<Writer> &out, item const root)
+    std::expected<void, error> find_back_edges_from(item const root)
     {
-        item const start = followed(root);
-        if (auto const r = find_back_edges(start, nullptr); !r) [[unlikely]]
+        if (auto const r = find_back_edges(followed(root), nullptr); !r) [[unlikely]]
             return r;
         std::ranges::sort(targets);
         auto const repeated = std::ranges::unique(targets);
         targets.erase(repeated.begin(), repeated.end());
+        return {};
+    }
+
+    template <class Out>
+    std::expected<void, error> write_from(Out &out, item const root)
+    {
         open.clear();
         path_in_map = false;
-        if (auto const r = write<AppendRef>(out, start, nullptr, 0); !r) [[unlikely]]
+        if (auto const r = write(out, followed(root), nullptr, 0); !r) [[unlikely]]
             return std::unexpected(r.error());
         return {};
     }
 };
 
-template <bool AppendRef, class Writer>
-std::expected<void, error> detail::encoding::encode_tree(binary_writer<Writer> &out, item const root)
+template <class Target, class Walk>
+std::expected<std::size_t, error> detail::encoding::write_into_target(Target &&target, Walk const &walk)
 {
-    if (root.holds_shared_reference()) [[unlikely]] {
-        depth_first_search walk;
-        return walk.encode<AppendRef>(out, root);
+    using U = std::remove_cvref_t<Target>;
+    if constexpr (requires { typename U::element_type; } && requires { std::span(target); } &&
+                  !requires { target.resize(std::size_t{}); }) {
+        std::size_t used = 0;
+        std::expected<void, error> walked;
+        bool const fits = sink<false>::write_into(std::span(target), used, [&walk, &walked](sink<false> s) {
+            one_window<false> out{std::move(s)};
+            walked = walk(out);
+            return std::move(out.rest);
+        });
+        if (!walked) [[unlikely]]
+            return std::unexpected(walked.error());
+        if (!fits) [[unlikely]]
+            return std::unexpected(error::no_buffer_space);
+        return used;
+    } else if constexpr (byte_container<U>) {
+        size_of_items measured;
+        if (auto const r = walk(measured); !r) [[unlikely]]
+            return std::unexpected(r.error());
+        std::expected<void, error> walked;
+        bool const fits = sink<true>::append_to(
+            target, measured.bytes,
+            [&walk, &walked](sink<true> s) noexcept(noexcept(walk(std::declval<one_window<true> &>()))) {
+                one_window<true> out{std::move(s)};
+                walked = walk(out);
+                return std::move(out.rest);
+            });
+        if (!walked) [[unlikely]]
+            return std::unexpected(walked.error());
+        if (!fits) [[unlikely]]
+            return std::unexpected(error::no_buffer_space);
+        return measured.bytes;
+    } else {
+        decltype(auto) writer = target.allocate(0);
+        through_block<std::remove_reference_t<decltype(writer)>> out(writer);
+        if (auto const r = walk(out); !r) [[unlikely]]
+            return std::unexpected(r.error());
+        if (!out.flush()) [[unlikely]]
+            return std::unexpected(out.failure());
+        if (auto const r = writer.done(out.written); !r) [[unlikely]]
+            return std::unexpected(detail::validity::writer_error(r.error()));
+        return out.written;
     }
-    return encode_items<AppendRef>(out, root);
 }
 
 template <class Target>
 std::expected<std::size_t, error> detail::encoding::encode_into(Target &&target, item const root)
 {
-    decltype(auto) message = message_of(target, 0);
-    binary_writer<std::remove_reference_t<decltype(message)>> out(message);
-    if (auto const r = encode_tree<false>(out, root); !r) [[unlikely]]
-        return std::unexpected(r.error());
-    if (auto const r = out.flush(); !r) [[unlikely]]
-        return std::unexpected(detail::validity::writer_error(r.error()));
-    if (auto const r = message.done(out.written); !r) [[unlikely]]
-        return std::unexpected(detail::validity::writer_error(r.error()));
-    return out.written;
+    if (root.holds_shared_reference()) [[unlikely]] {
+        depth_first_search shared;
+        if (auto const r = shared.find_back_edges_from(root); !r) [[unlikely]]
+            return std::unexpected(r.error());
+        return write_into_target(target, [&shared, root](auto &out) { return shared.write_from(out, root); });
+    }
+    return write_into_target(
+        target, [root](auto &out) noexcept(noexcept(write_items(out, root))) { return write_items(out, root); });
 }
 
 template <class Target>
@@ -893,23 +790,35 @@ inline result<std::string> encode(owning<item> const &tree)
 }
 
 #if __has_include(<sys/uio.h>)
+template <bool Refers>
+std::expected<ref<std::span<iovec const>>, error> detail::encoding::encode_iov_of(iov_writer &writer,
+                                                                                  item const root)
+{
+    into_blocks<Refers> out{writer};
+    if (root.holds_shared_reference()) [[unlikely]] {
+        depth_first_search shared;
+        if (auto const r = shared.find_back_edges_from(root); !r) [[unlikely]]
+            return std::unexpected(r.error());
+        if (auto const r = shared.write_from(out, root); !r) [[unlikely]]
+            return std::unexpected(r.error());
+    } else if (auto const r = write_items(out, root); !r) [[unlikely]] {
+        return std::unexpected(r.error());
+    }
+    out.close();
+    return writer.release();
+}
+
 inline std::expected<ref<std::span<iovec const>>, error> detail::encoding::encode_iov_of(item const root)
 {
     iov_writer writer;
-    binary_writer<iov_writer> out(writer);
-    if (auto const r = encode_tree<false>(out, root); !r) [[unlikely]]
-        return std::unexpected(r.error());
-    return out.release();
+    return encode_iov_of<false>(writer, root);
 }
 
 inline std::expected<ref<std::span<iovec const>>, error> detail::encoding::encode_iov_of(owning<item> const &root)
 {
     iov_writer writer;
     writer.push_owner(root.held);
-    binary_writer<iov_writer> out(writer);
-    if (auto const r = encode_tree<true>(out, *root.held); !r) [[unlikely]]
-        return std::unexpected(r.error());
-    return out.release();
+    return encode_iov_of<true>(writer, *root.held);
 }
 
 inline result<ref<std::span<iovec const>>> encode_iov(item const root)

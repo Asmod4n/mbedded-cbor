@@ -5,6 +5,9 @@
  * cursor, and the failed cursor holds the kind of the error. Reads the head of a data item. Keeps the count of
  * the items still to come under the bytes left. Reads from a copy of the input at constant evaluation, where a
  * char is not read as a byte. The copy has one byte more than the input, so that it is never empty.
+ * Holds every write of a byte of the library too. A sink goes over a window of an output. It writes a head or
+ * a run of bytes after one comparison with the room left. A write that fails gives a failed sink. Only the
+ * functions that make a window make a sink.
  * https://www.rfc-editor.org/rfc/rfc8949#section-3
  */
 #pragma once
@@ -16,12 +19,18 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
+#include <ranges>
 #include <span>
 #include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
+
+#if __has_include(<sys/uio.h>)
+#include <sys/uio.h>
+#endif
 
 #include "error.hpp"
 
@@ -38,6 +47,9 @@ namespace detail
 class budget;
 class cursor;
 
+template <bool Wide>
+class sink;
+
 inline constexpr std::size_t count_of_errors = static_cast<std::size_t>(error::sharedref_not_cyclic);
 
 inline constexpr std::array<std::byte, count_of_errors + 1> error_marks{};
@@ -46,6 +58,12 @@ template <std::size_t N>
 inline constexpr std::array<std::byte, N> zero_bytes{};
 
 inline constexpr unsigned bits_per_byte = std::numeric_limits<unsigned char>::digits;
+
+constexpr std::size_t saturating_add(std::size_t const a, std::size_t const b) noexcept
+{
+    std::size_t const most = std::numeric_limits<std::size_t>::max();
+    return b > most - a ? most : a + b;
+}
 
 template <std::size_t N>
 class fixed
@@ -163,6 +181,16 @@ public:
         return std::lexicographical_compare_three_way(a.first, a.last, b.first, b.last);
     }
 
+#if __has_include(<sys/uio.h>)
+    iovec piece() const noexcept
+    {
+        iovec v{};
+        v.iov_base = const_cast<std::byte *>(first);
+        v.iov_len = size();
+        return v;
+    }
+#endif
+
 private:
     constexpr bytes(std::byte const *const f, std::byte const *const l) noexcept : first{f}, last{l}
     {
@@ -172,6 +200,9 @@ private:
     std::byte const *last = zero_bytes<1>.data();
 
     friend class cursor;
+
+    template <bool Wide>
+    friend class sink;
 };
 
 template <class Read>
@@ -440,6 +471,14 @@ struct head {
     {
         return initial == simple_value_follows && argument < simple_value_one_byte_min;
     }
+
+    constexpr std::size_t size() const noexcept
+    {
+        unsigned const i = info();
+        if (i < one_byte_argument || i > eight_byte_argument)
+            return initial_byte_size;
+        return initial_byte_size + (std::size_t{1} << (i - one_byte_argument));
+    }
 };
 
 [[nodiscard, gnu::cold]] constexpr cursor refuse_head(std::uint8_t const initial) noexcept
@@ -513,6 +552,159 @@ template <std::unsigned_integral Argument>
     return {std::move(rest), h};
 }
 
+template <bool Wide>
+class sink
+{
+public:
+    static constexpr std::size_t room_of_wide_store = sizeof(std::uint64_t);
+
+    sink(sink const &) = delete;
+    sink &operator=(sink const &) = delete;
+    constexpr sink(sink &&) noexcept = default;
+    constexpr sink &operator=(sink &&) noexcept = default;
+
+    constexpr explicit operator bool() const noexcept
+    {
+        return at != nullptr;
+    }
+
+    [[nodiscard]] constexpr sink put(bytes const run) && noexcept
+    {
+        if (left() < run.size()) [[unlikely]]
+            return fail();
+        return {std::copy(run.first, run.last, at), end};
+    }
+
+    template <class B, std::size_t Extent, class Write>
+        requires std::same_as<B, char> || std::same_as<B, unsigned char> || std::same_as<B, std::byte>
+    [[nodiscard]] static constexpr bool write_into(std::span<B, Extent> const out, std::size_t &used, Write const &write) noexcept(
+        noexcept(write(std::declval<sink>())))
+    {
+        std::byte *const first = first_of(out);
+        if (first == nullptr || used > out.size()) [[unlikely]]
+            return false;
+        sink const rest = write(sink{first + used, first + out.size()});
+        if (!rest) [[unlikely]]
+            return false;
+        used = static_cast<std::size_t>(rest.at - first);
+        return true;
+    }
+
+    template <class Container, class Write>
+        requires Wide
+    [[nodiscard]] static bool append_to(Container &out, std::size_t const bound, Write const &write)
+    {
+        std::size_t const kept = out.size();
+        std::size_t const grown = saturating_add(saturating_add(kept, bound), room_of_wide_store);
+        if constexpr (noexcept(write(std::declval<sink>())) && requires { out.resize_and_overwrite(grown, overwrite<Container, Write>{write, kept, false}); }) {
+            overwrite<Container, Write> op{write, kept, false};
+            out.resize_and_overwrite(grown, std::ref(op));
+            return op.written;
+        } else {
+            out.resize(grown);
+            struct window {
+                Container &container;
+                std::size_t used;
+
+                ~window()
+                {
+                    container.resize(used);
+                }
+            } whole{out, kept};
+            std::byte *const first = first_of(std::span(out));
+            sink const rest = write(sink{first + kept, first + grown});
+            if (!rest) [[unlikely]]
+                return false;
+            whole.used = static_cast<std::size_t>(rest.at - first);
+            return true;
+        }
+    }
+
+private:
+    constexpr sink(std::byte *const a, std::byte *const e) noexcept : at{a}, end{e}
+    {
+    }
+
+    template <class Container, class Write>
+    struct overwrite {
+        Write const &write;
+        std::size_t kept;
+        bool written;
+
+        std::size_t operator()(std::ranges::range_value_t<Container> *const data, std::size_t const size) noexcept
+        {
+            std::byte *const first = reinterpret_cast<std::byte *>(data);
+            sink const rest = write(sink{first + kept, first + size});
+            written = static_cast<bool>(rest);
+            return written ? static_cast<std::size_t>(rest.at - first) : kept;
+        }
+    };
+
+    [[nodiscard, gnu::cold]] static constexpr sink fail() noexcept
+    {
+        return {nullptr, nullptr};
+    }
+
+    constexpr std::size_t left() const noexcept
+    {
+        return static_cast<std::size_t>(end - at);
+    }
+
+    template <class B, std::size_t Extent>
+    static constexpr std::byte *first_of(std::span<B, Extent> const out) noexcept
+    {
+        if constexpr (std::same_as<B, std::byte>)
+            return out.data();
+        else
+            return std::as_writable_bytes(out).data();
+    }
+
+    template <std::size_t N>
+    [[nodiscard]] constexpr sink put_wide(std::array<std::byte, N> const &value, std::size_t const used) && noexcept
+    {
+        if (Wide && left() >= N) [[likely]] {
+            std::copy_n(value.begin(), N, at);
+            return {at + used, end};
+        }
+        if (used > N || left() < used) [[unlikely]]
+            return fail();
+        return {std::copy_n(value.begin(), used, at), end};
+    }
+
+    std::byte *at;
+    std::byte *end;
+
+    template <bool W>
+    friend constexpr sink<W> write_head(sink<W> s, head h) noexcept;
+};
+
+template <bool Wide>
+[[nodiscard, gnu::always_inline]] constexpr sink<Wide> write_head(sink<Wide> s, head const h) noexcept
+{
+    std::size_t const size = h.size();
+    std::size_t const argument_size = size - head::initial_byte_size;
+    unsigned const unused_bits = bits_per_byte * static_cast<unsigned>(sizeof(std::uint64_t) - argument_size);
+    std::uint64_t const aligned = argument_size == 0 ? 0 : h.argument << unused_bits;
+    std::uint64_t const wire = std::endian::native == std::endian::little ? std::byteswap(aligned) : aligned;
+    std::array<std::byte, sizeof(std::uint64_t)> const argument = std::bit_cast<std::array<std::byte, sizeof(std::uint64_t)>>(wire);
+    std::array<std::byte, head::widest_size> wide{};
+    wide[0] = std::byte{h.initial};
+    std::copy(argument.begin(), argument.end(), wide.begin() + head::initial_byte_size);
+    return std::move(s).put_wide(wide, size);
+}
+
+static_assert(sizeof(sink<false>) == 2 * sizeof(std::byte *) && sizeof(sink<true>) == 2 * sizeof(std::byte *) &&
+                  std::is_trivially_copyable_v<sink<true>> && !std::is_copy_constructible_v<sink<true>> &&
+                  !std::is_copy_assignable_v<sink<false>> && !std::is_copy_constructible_v<sink<false>> &&
+                  std::is_nothrow_move_constructible_v<sink<true>> &&
+                  !std::is_constructible_v<sink<true>, std::byte *, std::byte *> &&
+                  !std::is_constructible_v<sink<false>, std::byte *, std::byte *> &&
+                  !std::is_constructible_v<sink<false>, std::span<std::byte>>,
+              "A sink is two pointers. It moves and has no copy. Only the core makes a sink.");
+static_assert(noexcept(write_head(std::declval<sink<true>>(), head{})) &&
+                  noexcept(write_head(std::declval<sink<false>>(), head{})) &&
+                  noexcept(std::declval<sink<false>>().put(bytes{})),
+              "No write of the core throws.");
 static_assert(sizeof(cursor) == 2 * sizeof(std::byte const *) && std::is_trivially_copyable_v<cursor> &&
                   !std::is_copy_constructible_v<cursor> && !std::is_copy_assignable_v<cursor> &&
                   std::is_nothrow_move_constructible_v<cursor> && std::is_nothrow_move_assignable_v<cursor>,

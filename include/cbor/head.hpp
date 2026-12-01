@@ -19,6 +19,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <type_traits>
 #include <utility>
 
@@ -92,6 +93,73 @@ constexpr bool is_target_v =
         requires !requires { target.resize(std::size_t{}); };
     } || byte_container<Target> ||
     requires(Target &target, std::size_t const hint) { target.allocate(hint).done(hint); };
+
+template <class C>
+struct container_message {
+    C &container;
+
+    template <class E>
+        requires std::same_as<E, char> || std::same_as<E, std::byte>
+    std::expected<void, std::errc> append(std::span<E const> const part)
+    {
+        std::size_t const at = std::ranges::size(container);
+        container.resize(at + part.size());
+        std::ranges::copy(std::as_bytes(part), std::as_writable_bytes(std::span(container).subspan(at)).begin());
+        return {};
+    }
+
+    std::expected<void, std::errc> append(std::string_view const part)
+    {
+        return append(std::span(part));
+    }
+
+    std::expected<void, std::errc> done(std::size_t)
+    {
+        return {};
+    }
+};
+
+template <class B>
+struct span_message {
+    std::span<B> out;
+    std::size_t used;
+
+    template <class E>
+        requires std::same_as<E, char> || std::same_as<E, std::byte>
+    std::expected<void, std::errc> append(std::span<E const> const part)
+    {
+        if (auto const fits = detail::validity::check_space_left(part.size(), out.size() - used); !fits)
+            [[unlikely]]
+            return fits;
+        std::ranges::copy(std::as_bytes(part), std::as_writable_bytes(out.subspan(used).first(part.size())).begin());
+        used += part.size();
+        return {};
+    }
+
+    std::expected<void, std::errc> append(std::string_view const part)
+    {
+        return append(std::span(part));
+    }
+
+    std::expected<void, std::errc> done(std::size_t)
+    {
+        return {};
+    }
+};
+
+template <class Target>
+    requires is_target_v<std::remove_reference_t<Target>>
+decltype(auto) message_of(Target &&target, std::size_t const hint)
+{
+    using U = std::remove_cvref_t<Target>;
+    if constexpr (requires { typename U::element_type; } && requires { std::span(target); } &&
+                  !requires { target.resize(std::size_t{}); })
+        return span_message<typename U::element_type>{target, 0};
+    else if constexpr (byte_container<U>)
+        return container_message<U>{target};
+    else
+        return target.allocate(hint);
+}
 
 }
 
