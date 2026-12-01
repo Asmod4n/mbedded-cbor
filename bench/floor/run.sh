@@ -25,10 +25,10 @@ final_small) arms=$final_arms; inputs="bytes01|bytes08|bytes16|cwt|deep|senml|tw
 final_large) arms=$final_arms; inputs="floats|floats64|ints|records|strings|twitter" ;;
 widths)
 	arms="core core_again hand hand_checked form_comparisons form_one_byte form_one_and_eight form_low_bits"
-	inputs="senml|tweet|deep|records|ints|strings|floats" ;;
+	inputs="tweet|deep|records|ints|strings|floats" ;;
 calls)
 	arms="core core_again hand hand_checked form_inline form_not_constexpr"
-	inputs="bytes01|bytes08|bytes16|cwt|deep|senml|tweet|records|ints|strings" ;;
+	inputs="bytes01|bytes16|cwt|deep|senml|tweet|records" ;;
 *) echo "the set of arms is final_small, final_large, widths or calls" >&2; exit 2 ;;
 esac
 BEFORE_COMMIT=200bd3b0
