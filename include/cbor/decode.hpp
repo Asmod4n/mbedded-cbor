@@ -598,10 +598,8 @@ public:
             fixed<head::initial_byte_size> first;
             if (!c.peek(first)) [[unlikely]]
                 return encoded;
-            constexpr unsigned tag = std::to_underlying(major_type::tag);
-            std::uint8_t const initial = std::to_integer<std::uint8_t>(first.template byte<0>());
-            if (initial < head::of(tag, head::two_byte_argument, 0).initial ||
-                initial > head::of(tag, head::eight_byte_argument, 0).initial) [[likely]]
+            if (!validity::can_start_self_described_cbor_tag(std::to_integer<std::uint8_t>(first.template byte<0>())))
+                [[likely]]
                 return encoded;
             std::size_t tag_size = 0;
             if (starts_with_self_described_cbor_tag<std::uint16_t>(c, head::two_byte_argument))

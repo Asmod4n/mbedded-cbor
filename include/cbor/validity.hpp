@@ -652,6 +652,13 @@ public:
         return tag == std::to_underlying(rfc8949::tag_number::self_described_cbor);
     }
 
+    CBOR_ALWAYS_INLINE static constexpr bool can_start_self_described_cbor_tag(std::uint8_t const initial)
+    {
+        constexpr unsigned tag = std::to_underlying(major_type::tag) << rfc8949::additional_information_bits;
+        return initial >= (tag | std::to_underlying(rfc8949::additional_information::two_byte_argument)) &&
+               initial <= (tag | std::to_underlying(rfc8949::additional_information::eight_byte_argument));
+    }
+
     static constexpr bool tag_refused_by_value_types(std::uint64_t const tag)
     {
         return tag == std::to_underlying(rfc8949::tag_number::shareable) ||

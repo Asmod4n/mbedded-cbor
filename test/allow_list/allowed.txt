@@ -585,6 +585,7 @@ construct	result<owning<item>>		void (std::expected<cbor::owning<cbor::item>, cb
 dependent		check_number_range	
 dependent		error_or	
 dependent		subtract_argument_from_minus_one	
+function		can_start_self_described_cbor_tag	bool (const std::uint8_t)
 function		check_number_range	std::expected<void, error> (const bool, const unsigned long)
 function		check_sharedref_index	std::expected<index, error> (const std::uint64_t, const std::size_t)
 function		check_tag_content	std::expected<void, error> (const std::uint64_t, const major_type)

@@ -1351,8 +1351,14 @@ inline detail::taken<lazy::resolved> lazy::resolve_container(top_level_item sour
                                                              detail::budget &work)
 {
     for (;;) {
-        std::size_t const at = pass_self_described_cbor_tags(source.encoded, offset, work);
+        std::size_t at = offset;
         auto [rest, h] = read_head_within_limits(read_from(source.encoded, at, work));
+        while (h.major == major_type::tag && detail::validity::is_self_described_cbor_tag(h.argument)) [[unlikely]] {
+            at = source.encoded.size() - rest.left();
+            auto [after_tag, tagged] = read_head_within_limits(std::move(rest));
+            rest = std::move(after_tag);
+            h = tagged;
+        }
         if (!rest) [[unlikely]]
             return {std::move(rest), resolved{}};
         if (h.major != major_type::tag ||
