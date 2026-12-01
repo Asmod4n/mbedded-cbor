@@ -3775,7 +3775,7 @@ class reflection
                         return error_of_refused_field(field.again(work));
                 constexpr std::size_t length = fixed_length<U>::value;
                 cursor text = field.template part<size_of_field - length, length>().again(work);
-                for (auto &character : out) {
+                for (auto &character : std::span(out)) {
                     auto [rest, one] = std::move(text).template take<1>();
                     character = static_cast<typename fixed_length<U>::element>(std::to_integer<char>(one.template byte<0>()));
                     text = std::move(rest);
